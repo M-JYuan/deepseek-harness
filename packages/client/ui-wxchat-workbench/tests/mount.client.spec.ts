@@ -117,9 +117,10 @@ describe('wxchat workbench plugin mount', () => {
       expect(b.ctx.slots.entries('main')[0]?.options.key).toBe(PANEL_ID)
       expect(b.ctx.slots.entries('sidebar.panellist')[0]?.options.id).toBe(PANEL_ID)
       expect(b.ctx.slots.entries('sidebar.right.pane.tab')[0]?.options.key).toBe(WXCHAT_EVIDENCE_TAB_ID)
+      const guide: unknown = expect.arrayContaining([expect.objectContaining({ id: 'wxchat-evidence' })])
       expect(b.registerTab).toHaveBeenCalledWith(expect.objectContaining({
         kind: WXCHAT_EVIDENCE_TAB_KIND,
-        guide: expect.arrayContaining([expect.objectContaining({ id: 'wxchat-evidence' })]),
+        guide,
       }))
       expect(b.selectPanel).toHaveBeenCalledOnce()
       expect(b.selectPanel).toHaveBeenCalledWith(PANEL_ID)

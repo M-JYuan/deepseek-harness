@@ -1,5 +1,6 @@
 {
   "meta": {
-    "title": "WeChat AI Workbench"
+    "title": "WeChat AI Workbench",
+    "description": "Просматривает, ищет и анализирует локальный архив WeChat и WeCom со ссылками."
   }
 }

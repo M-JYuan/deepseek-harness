@@ -2,7 +2,7 @@
  * Right-hand inspector column inside the workbench: citation metadata, media attachment
  * upload/preview/transcription with revocable Blob URLs, and editable reference-only DSH draft.
  */
-import { useCallback, useState, type ChangeEvent } from 'react'
+import { useCallback, useState, type ChangeEvent, type ReactNode } from 'react'
 import { Button, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import { formatUnixSeconds } from './draft.ts'
@@ -34,6 +34,39 @@ export interface InspectorPanelProps {
   readonly onPinToggle: (message: Message) => void
   readonly onUnpinEvidence: (uid: string) => void
   readonly onNotify: (tone: 'info' | 'success' | 'warning' | 'error', message: string) => void
+}
+
+function previewToggleButton(input: {
+  busy: boolean
+  preview: MediaPreview | undefined
+  attachment: Attachment
+  t: TranslateNS<'wxchat.workbench'>
+  onPreview: (attachment: Attachment) => Promise<boolean>
+  onClose: (attachmentId: number) => void
+}): ReactNode {
+  const { busy, preview, attachment, t, onPreview, onClose } = input
+  if (preview === undefined) {
+    const label = busy ? t('inspector.previewLoading') : t('inspector.previewButton')
+    return (
+      <button
+        type="button"
+        className={css.microButton}
+        disabled={busy}
+        onClick={() => { void onPreview(attachment) }}
+      >
+        {label}
+      </button>
+    )
+  }
+  return (
+    <button
+      type="button"
+      className={css.microButton}
+      onClick={() => { onClose(attachment.id) }}
+    >
+      {t('inspector.previewClose')}
+    </button>
+  )
 }
 
 /** Render selected message citation details, media preview/transcription, and reference-only draft composer. */
@@ -89,43 +122,42 @@ export function InspectorPanel(props: InspectorPanelProps) {
         <h3 className={css.cardTitle}>
           <span>{t('inspector.heading')}</span>
         </h3>
-        {message === undefined
-          ? <p className={css.mutedText}>{t('inspector.noSelection')}</p>
-          : (
-            <>
-              <div className={css.messageHead}>
-                <span className={css.messageSender}>{message.senderName}</span>
-                <span className={css.messageTime}>{formatUnixSeconds(message.timestamp)}</span>
-              </div>
-              <div className={css.field}>
-                <span className={css.fieldLabel}>{t('inspector.citationId')}</span>
-                <div className={css.refLine}>
-                  <span>{message.uid}</span>
-                  <button type="button" className={css.microButton} onClick={() => { void handleCopy(message.uid) }}>
-                    {t('inspector.copyRef')}
-                  </button>
-                </div>
-              </div>
-              <div className={css.field}>
-                <span className={css.fieldLabel}>{t('inspector.convUid')}</span>
-                <div className={css.refLine}>
-                  <span>{message.convUid}</span>
-                </div>
-              </div>
-              <div className={css.rowActions}>
-                <button type="button" className={css.microButton} onClick={() => { props.onOpenContext(message.uid) }}>
-                  {t('messages.contextAction')}
-                </button>
-                <button
-                  type="button"
-                  className={isPinned ? `${css.microButton} ${css.microButtonPinned}` : css.microButton}
-                  onClick={() => { props.onPinToggle(message) }}
-                >
-                  {isPinned ? t('messages.pinned') : t('messages.pinAction')}
+        {message === undefined && <p className={css.mutedText}>{t('inspector.noSelection')}</p>}
+        {message !== undefined && (
+          <>
+            <div className={css.messageHead}>
+              <span className={css.messageSender}>{message.senderName}</span>
+              <span className={css.messageTime}>{formatUnixSeconds(message.timestamp)}</span>
+            </div>
+            <div className={css.field}>
+              <span className={css.fieldLabel}>{t('inspector.citationId')}</span>
+              <div className={css.refLine}>
+                <span>{message.uid}</span>
+                <button type="button" className={css.microButton} onClick={() => { void handleCopy(message.uid) }}>
+                  {t('inspector.copyRef')}
                 </button>
               </div>
-            </>
-          )}
+            </div>
+            <div className={css.field}>
+              <span className={css.fieldLabel}>{t('inspector.convUid')}</span>
+              <div className={css.refLine}>
+                <span>{message.convUid}</span>
+              </div>
+            </div>
+            <div className={css.rowActions}>
+              <button type="button" className={css.microButton} onClick={() => { props.onOpenContext(message.uid) }}>
+                {t('messages.contextAction')}
+              </button>
+              <button
+                type="button"
+                className={isPinned ? `${css.microButton} ${css.microButtonPinned}` : css.microButton}
+                onClick={() => { props.onPinToggle(message) }}
+              >
+                {isPinned ? t('messages.pinned') : t('messages.pinAction')}
+              </button>
+            </div>
+          </>
+        )}
       </section>
 
       {message !== undefined && (
@@ -157,26 +189,10 @@ export function InspectorPanel(props: InspectorPanelProps) {
                   <span className={css.paneHint}>{attachment.mime}</span>
                 </div>
                 <div className={css.rowActions}>
-                  {preview === undefined
-                    ? (
-                      <button
-                        type="button"
-                        className={css.microButton}
-                        disabled={mediaBusyId === attachment.id}
-                        onClick={() => { void props.onPreviewMedia(attachment) }}
-                      >
-                        {mediaBusyId === attachment.id ? t('inspector.previewLoading') : t('inspector.previewButton')}
-                      </button>
-                    )
-                    : (
-                      <button
-                        type="button"
-                        className={css.microButton}
-                        onClick={() => { props.onClosePreview(attachment.id) }}
-                      >
-                        {t('inspector.previewClose')}
-                      </button>
-                    )}
+                  {previewToggleButton({
+                    busy: mediaBusyId === attachment.id, preview, attachment, t,
+                    onPreview: props.onPreviewMedia, onClose: props.onClosePreview,
+                  })}
                   {isWav && (
                     <button
                       type="button"

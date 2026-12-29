@@ -14,7 +14,7 @@ function usingArchive(run: (archive: Archive) => void): void {
 }
 
 describe('selected plain archives', () => {
-  it('analyzes one thread into sender, type, day and hour counts without a model', () => usingArchive((db) => {
+  it('analyzes one thread into sender, type, day and hour counts without a model', () => { usingArchive((db) => {
     const base = new Date(2025, 0, 10, 10).getTime() / 1000
     db.ingest({ ...batch, jsonl: JSON.stringify({ ...record, timestamp: base }) })
     db.ingest({ ...batch, jsonl: [1, 2, 3].map(n => JSON.stringify({ convId: 'team', msgId: `m${n}`, timestamp: base + n * 3600,
@@ -28,9 +28,9 @@ describe('selected plain archives', () => {
     expect(result.items.map(item => item.kind)).toContain('question')
     expect(db.analysis({ convUid: 'missing' })).toBeUndefined()
     expect(() => db.analysis({})).toThrow(RangeError)
-  }))
+  }) })
 
-  it('imports idempotently, isolates accounts and updates the full-text index', () => usingArchive((db) => {
+  it('imports idempotently, isolates accounts and updates the full-text index', () => { usingArchive((db) => {
     expect(db.ingest(batch)).toEqual({ added: 1, updated: 0, unchanged: 0, rejected: 0 })
     expect(db.ingest(batch).unchanged).toBe(1)
     db.ingest({ ...batch, source: 'wecom' })
@@ -43,9 +43,9 @@ describe('selected plain archives', () => {
     expect(db.conversations({ query: '项目组', source: 'wechat' })).toHaveLength(2)
     expect(db.context(db.messages({ query: '下周' })[0]!.uid)).toHaveLength(1)
     expect(db.overview(false, false)).toMatchObject({ messages: 3, conversations: 3, aiEnabled: false })
-  }))
+  }) })
 
-  it('handles alternate export fields, validates account labels and rejects bad rows without logging bodies', () => usingArchive((db) => {
+  it('handles alternate export fields, validates account labels and rejects bad rows without logging bodies', () => { usingArchive((db) => {
     const jsonl = ['{', '[]', JSON.stringify({ ...record, account_id: 'wrong' }), JSON.stringify({ ...record, msgId: 1e23 }),
       JSON.stringify({ roomid: 'room', msgid: 'abc', from: '甲', msgtime: 1750000000000, content: '确认' })].join('\n')
     expect(db.ingest({ ...batch, source: 'wecom', jsonl })).toMatchObject({ added: 1, rejected: 4 })
@@ -55,9 +55,9 @@ describe('selected plain archives', () => {
     expect(() => db.ingest({ ...batch, accountId: ' ' })).toThrow()
     expect(() => db.messages({ offset: -1 })).toThrow()
     expect(db.messages({})).toHaveLength(1)
-  }))
+  }) })
 
-  it('preserves chronological context with equal timestamps, transcript search and bounded candidate evidence', () => usingArchive((db) => {
+  it('preserves chronological context with equal timestamps, transcript search and bounded candidate evidence', () => { usingArchive((db) => {
     const jsonl = Array.from({ length: 35 }, (_, i) => JSON.stringify({ ...record, msgId: i, text: `${i}？`, isSelf: i === 33 })).join('\n')
     db.ingest({ ...batch, jsonl })
     const messages = db.messages({ limit: 2, offset: 16 })
@@ -81,16 +81,16 @@ describe('selected plain archives', () => {
     db.setTranscript(second.id, '额外音频')
     expect(db.messages({ query: '额外音频' })[0]?.voiceTranscript).toBe('音频摘要\n额外音频')
     expect(() => db.attach({ ...file, messageUid: 'missing' }, 'audio/wav')).toThrow()
-  }))
+  }) })
 
-  it('keeps explicit thread names and applies digest terms consistently', () => usingArchive((db) => {
+  it('keeps explicit thread names and applies digest terms consistently', () => { usingArchive((db) => {
     db.ingest(batch)
     db.ingest({ ...batch, jsonl: JSON.stringify({ ...record, convName: undefined, msgId: 'extra', text: '无关' }) })
     expect(db.conversations({})[0]?.name).toBe('项目组')
     const digest = db.digest({ since: 0, query: '合同编号' })
     expect(digest.total).toBe(1)
     expect(digest.conversations[0]).toMatchObject({ name: '项目组', messageCount: 1, lastPreview: record.text })
-  }))
+  }) })
 
   it('persists privately and never opens a future schema', () => {
     const dir = mkdtempSync(join(tmpdir(), 'wxchat-spec-'))

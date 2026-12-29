@@ -61,9 +61,11 @@ export default class WxchatController extends TypertRemoteService {
    * @returns Archive counts and current consent and transcription availability.
    */
   @Remote
-  async overview(): Promise<Overview> {
-    const hub = this.owner()
-    return hub.archive.overview(hub.aiEnabled, Boolean(localSpeech(this.ctx.get('speechToText'))))
+  overview(): Promise<Overview> {
+    return Promise.resolve().then(() => {
+      const hub = this.owner()
+      return hub.archive.overview(hub.aiEnabled, Boolean(localSpeech(this.ctx.get('speechToText'))))
+    })
   }
 
   /**
@@ -72,13 +74,15 @@ export default class WxchatController extends TypertRemoteService {
    * @returns Per-batch counts after commit.
    */
   @Remote
-  async importBatch(input: ImportBatch): Promise<ImportResult> {
-    const hub = this.owner()
-    try { return hub.archive.ingest(input) }
-    catch (error) {
-      if (error instanceof RangeError) throw new RemoteError('gateway/bad-request', 'Invalid account or import size.', {})
-      throw error
-    }
+  importBatch(input: ImportBatch): Promise<ImportResult> {
+    return Promise.resolve().then(() => {
+      const hub = this.owner()
+      try { return hub.archive.ingest(input) }
+      catch (error) {
+        if (error instanceof RangeError) throw new RemoteError('gateway/bad-request', 'Invalid account or import size.', {})
+        throw error
+      }
+    })
   }
 
   /**
@@ -87,8 +91,10 @@ export default class WxchatController extends TypertRemoteService {
    * @returns Most recently active matching threads first.
    */
   @Remote
-  async listConversations(filter: Filter): Promise<Conversation[]> {
-    return checked(() => this.owner().archive.conversations(filter))
+  listConversations(filter: Filter): Promise<Conversation[]> {
+    return Promise.resolve().then(() => {
+      return checked(() => this.owner().archive.conversations(filter))
+    })
   }
 
   /**
@@ -97,8 +103,10 @@ export default class WxchatController extends TypertRemoteService {
    * @returns Matching messages, newest first.
    */
   @Remote
-  async getMessages(filter: Filter): Promise<Message[]> {
-    return checked(() => this.owner().archive.messages(filter))
+  getMessages(filter: Filter): Promise<Message[]> {
+    return Promise.resolve().then(() => {
+      return checked(() => this.owner().archive.messages(filter))
+    })
   }
 
   /**
@@ -107,10 +115,12 @@ export default class WxchatController extends TypertRemoteService {
    * @returns A page of matches or no entries for a blank query.
    */
   @Remote
-  async searchMessages(filter: Filter): Promise<Message[]> {
-    const hub = this.owner()
-    if (!filter.query?.trim()) return []
-    return checked(() => hub.archive.messages(filter))
+  searchMessages(filter: Filter): Promise<Message[]> {
+    return Promise.resolve().then(() => {
+      const hub = this.owner()
+      if (!filter.query?.trim()) return []
+      return checked(() => hub.archive.messages(filter))
+    })
   }
 
   /**
@@ -119,8 +129,10 @@ export default class WxchatController extends TypertRemoteService {
    * @returns The chronological window, empty if the target is absent.
    */
   @Remote
-  async getContext(messageUid: string): Promise<Message[]> {
-    return this.owner().archive.context(messageUid)
+  getContext(messageUid: string): Promise<Message[]> {
+    return Promise.resolve().then(() => {
+      return this.owner().archive.context(messageUid)
+    })
   }
 
   /**
@@ -129,8 +141,10 @@ export default class WxchatController extends TypertRemoteService {
    * @returns Counts, active threads and supporting messages.
    */
   @Remote
-  async digest(filter: Filter): Promise<Digest> {
-    return checked(() => this.owner().archive.digest(filter))
+  digest(filter: Filter): Promise<Digest> {
+    return Promise.resolve().then(() => {
+      return checked(() => this.owner().archive.digest(filter))
+    })
   }
 
   /**
@@ -139,10 +153,12 @@ export default class WxchatController extends TypertRemoteService {
    * @returns Counts by sender, type, day and hour with the last week of candidate items.
    */
   @Remote
-  async analyze(filter: Filter): Promise<ConversationAnalysis> {
-    const result = checked(() => this.owner().archive.analysis(filter))
-    if (!result) throw new RemoteError('wxchat/not-found', 'Unknown conversation.', {})
-    return result
+  analyze(filter: Filter): Promise<ConversationAnalysis> {
+    return Promise.resolve().then(() => {
+      const result = checked(() => this.owner().archive.analysis(filter))
+      if (!result) throw new RemoteError('wxchat/not-found', 'Unknown conversation.', {})
+      return result
+    })
   }
 
   /**
@@ -151,10 +167,12 @@ export default class WxchatController extends TypertRemoteService {
    * @returns The new state, reset when the service unloads.
    */
   @Remote
-  async setAiEnabled(enabled: boolean): Promise<boolean> {
-    const hub = this.owner()
-    hub.aiEnabled = enabled
-    return hub.aiEnabled
+  setAiEnabled(enabled: boolean): Promise<boolean> {
+    return Promise.resolve().then(() => {
+      const hub = this.owner()
+      hub.aiEnabled = enabled
+      return hub.aiEnabled
+    })
   }
 
   /**
@@ -163,14 +181,16 @@ export default class WxchatController extends TypertRemoteService {
    * @returns Metadata identifying the stored attachment.
    */
   @Remote
-  async attach(input: Upload): Promise<Attachment> {
-    const hub = this.owner()
-    if (!input.base64.length || input.base64.length > 5592408) throw new RemoteError('gateway/bad-request', 'Invalid attachment size.', {})
-    const bytes = Buffer.from(input.base64, 'base64')
-    if (bytes.toString('base64') !== input.base64) throw new RemoteError('gateway/bad-request', 'Invalid attachment encoding.', {})
-    const mime = detectMedia(bytes)
-    if (!mime) throw new RemoteError('gateway/bad-request', 'Choose a PNG, WebP, JPEG, MP3 or WAV up to 4 MiB.', {})
-    return checked(() => hub.archive.attach({ messageUid: input.messageUid, name: input.name, bytes }, mime))
+  attach(input: Upload): Promise<Attachment> {
+    return Promise.resolve().then(() => {
+      const hub = this.owner()
+      if (!input.base64.length || input.base64.length > 5592408) throw new RemoteError('gateway/bad-request', 'Invalid attachment size.', {})
+      const bytes = Buffer.from(input.base64, 'base64')
+      if (bytes.toString('base64') !== input.base64) throw new RemoteError('gateway/bad-request', 'Invalid attachment encoding.', {})
+      const mime = detectMedia(bytes)
+      if (!mime) throw new RemoteError('gateway/bad-request', 'Choose a PNG, WebP, JPEG, MP3 or WAV up to 4 MiB.', {})
+      return checked(() => hub.archive.attach({ messageUid: input.messageUid, name: input.name, bytes }, mime))
+    })
   }
 
   /**
@@ -179,8 +199,10 @@ export default class WxchatController extends TypertRemoteService {
    * @returns Bytes for a local preview.
    */
   @Remote
-  async media(id: number): Promise<Uint8Array> {
-    return checked(() => this.owner().archive.media(id).bytes)
+  media(id: number): Promise<Uint8Array> {
+    return Promise.resolve().then(() => {
+      return checked(() => this.owner().archive.media(id).bytes)
+    })
   }
 
   /**

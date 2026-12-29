@@ -1,5 +1,6 @@
 {
   "meta": {
-    "title": "WeChat AI Workbench"
+    "title": "WeChat AI Workbench",
+    "description": "ローカルの WeChat / WeCom アーカイブを引用付きで閲覧・検索・分析します。"
   }
 }

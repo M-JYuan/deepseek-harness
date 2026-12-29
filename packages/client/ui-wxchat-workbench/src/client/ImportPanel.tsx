@@ -19,6 +19,11 @@ export interface ImportPanelProps {
   readonly onNotify: (tone: 'info' | 'success' | 'warning' | 'error', message: string) => void
 }
 
+function importPercent(state: ImportProgress): number {
+  if (state.totalBytes > 0) return Math.min(100, Math.round((state.bytesRead / state.totalBytes) * 100))
+  return state.status === 'done' ? 100 : 0
+}
+
 /** Render source/account selection, multi-file streaming import, progress counters, and sample help. */
 export function ImportPanel({ importState, t, onStartImport, onCancelImport, onNotify }: ImportPanelProps) {
   const [source, setSource] = useState<Source>('wechat')
@@ -59,9 +64,7 @@ export function ImportPanel({ importState, t, onStartImport, onCancelImport, onN
       .catch(() => { onNotify('warning', t('import.helpCopyFailed')) })
   }, [onNotify, t])
 
-  const percent = importState.totalBytes > 0
-    ? Math.min(100, Math.round((importState.bytesRead / importState.totalBytes) * 100))
-    : (importState.status === 'done' ? 100 : 0)
+  const percent = importPercent(importState)
 
   return (
     <div className={css.panelScroll}>

@@ -52,7 +52,7 @@ export function detectMedia(bytes: Uint8Array): string | undefined {
  * @returns Canonical mono PCM16 WAV at 16 kHz for SenseVoice.
  */
 export function canonicalWave(bytes: Uint8Array): Uint8Array {
-  if (detectMedia(bytes) !== 'audio/wav') throw new RangeError('Use a PCM WAV recording')
+  if (detectMedia(bytes) !== 'audio/wav') throw /* plain-error: archive bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Use a PCM WAV recording')
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let rate = 0
   let channels = 0
@@ -61,7 +61,7 @@ export function canonicalWave(bytes: Uint8Array): Uint8Array {
     const tag = data.toString('latin1', pos, pos + 4)
     const size = data.readUInt32LE(pos + 4)
     pos += 8
-    if (pos + size > data.length) throw new RangeError('Truncated WAV')
+    if (pos + size > data.length) throw /* plain-error: archive bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Truncated WAV')
     if (tag === 'fmt ' && size >= 16 && data.readUInt16LE(pos) === 1 && data.readUInt16LE(pos + 14) === 16) {
       channels = data.readUInt16LE(pos + 2)
       rate = data.readUInt32LE(pos + 4)
@@ -69,10 +69,10 @@ export function canonicalWave(bytes: Uint8Array): Uint8Array {
     if (tag === 'data') pcm = data.subarray(pos, pos + size)
     pos += size + (size % 2)
   }
-  if (!pcm || rate < 8000 || rate > 96000 || ![1, 2].includes(channels) || pcm.length % (2 * channels)) throw new RangeError('Invalid PCM16')
+  if (!pcm || rate < 8000 || rate > 96000 || ![1, 2].includes(channels) || pcm.length % (2 * channels)) throw /* plain-error: archive bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Invalid PCM16')
   const frames = pcm.length / (2 * channels)
   const count = Math.floor(frames * 16000 / rate)
-  if (!count || frames > rate * 120) throw new RangeError('Unsupported recording duration')
+  if (!count || frames > rate * 120) throw /* plain-error: archive bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Unsupported recording duration')
   const wav = Buffer.alloc(44 + count * 2)
   wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8)
   wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22)
@@ -104,9 +104,9 @@ export function canonicalWave(bytes: Uint8Array): Uint8Array {
 export async function transcribeLocal(speech: Speech, bytes: Uint8Array, signal: AbortSignal): Promise<string> {
   signal.throwIfAborted()
   const spec = speech.resolve({ audio: canonicalWave(bytes), providerId, language: 'auto' })
-  if (spec.provider.info.location !== 'host-local' || spec.provider.info.id !== providerId) throw new Error('Local provider required')
+  if (spec.provider.info.location !== 'host-local' || spec.provider.info.id !== providerId) throw /* plain-error: load-time provider validation fails loud without a machine code */ new Error('Local provider required')
   const result = await speech.transcribe(spec, signal)
   signal.throwIfAborted()
-  if (!result.text.trim() || result.text.length > 65536) throw new RangeError('No usable transcript')
+  if (!result.text.trim() || result.text.length > 65536) throw /* plain-error: archive bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('No usable transcript')
   return result.text
 }

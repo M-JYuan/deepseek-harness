@@ -39,10 +39,10 @@ function reference(...parts: string[]): string {
  */
 export function readBatch(input: ImportBatch): { account: Account; rows: string[] } {
   const accountId = label(input.accountId)
-  if (!accountId || accountId.length > 100 || !['wechat', 'wecom'].includes(input.source)) throw new RangeError('Invalid account')
-  if (Buffer.byteLength(input.jsonl) > 512 * 1024) throw new RangeError('Batch exceeds 512 KiB')
+  if (!accountId || accountId.length > 100 || !['wechat', 'wecom'].includes(input.source)) throw /* plain-error: bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Invalid account')
+  if (Buffer.byteLength(input.jsonl) > 512 * 1024) throw /* plain-error: bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Batch exceeds 512 KiB')
   const rows = input.jsonl.replace(/^\uFEFF/u, '').split(/\r?\n/u).filter(line => line.trim())
-  if (rows.length > 500) throw new RangeError('Batch exceeds 500 messages')
+  if (rows.length > 500) throw /* plain-error: bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Batch exceeds 500 messages')
   return { account: { source: input.source, accountId }, rows }
 }
 

@@ -44,6 +44,20 @@ function HighlightedText({ text, query }: { readonly text: string; readonly quer
   )
 }
 
+function parseAccountOption(raw: string): { source: Source; accountId: string } | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    // A malformed <option> value is a UI defect, never user input; ignoring it keeps the filter unchanged.
+    return undefined
+  }
+  if (!Array.isArray(parsed) || parsed.length !== 2) return undefined
+  const [src, acct] = parsed as [unknown, unknown]
+  if ((src !== 'wechat' && src !== 'wecom') || typeof acct !== 'string' || acct.length === 0) return undefined
+  return { source: src, accountId: acct }
+}
+
 function defaultTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_FALLBACK_TIME_ZONE
@@ -403,20 +417,19 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
         </nav>
 
         <div className={css.statsRow}>
-          {state.overviewStatus === 'loading' && overview === null
-            ? <span className={css.paneHint}>{t('overview.loading')}</span>
-            : (
-              <>
-                <span className={css.statPill}>{t('stats.messages')} <strong className={css.statValue}>{overview?.messages ?? 0}</strong></span>
-                <span className={css.statPill}>{t('stats.conversations')} <strong className={css.statValue}>{overview?.conversations ?? 0}</strong></span>
-                <span className={css.statPill}>{t('stats.accounts')} <strong className={css.statValue}>{accountOptions.length}</strong></span>
-                <span className={css.statPill}>{t('stats.media')} <strong className={css.statValue}>{overview?.media ?? 0}</strong></span>
-                <span className={css.statPill}>{t('stats.transcribed')} <strong className={css.statValue}>{overview?.transcribed ?? 0}</strong></span>
-                <span className={clsx(css.statPill, speechReady && css.speechBadgeReady)}>
-                  {speechReady ? t('ai.speechReady') : t('ai.speechUnavailable')}
-                </span>
-              </>
-            )}
+          {state.overviewStatus === 'loading' && overview === null && <span className={css.paneHint}>{t('overview.loading')}</span>}
+          {!(state.overviewStatus === 'loading' && overview === null) && (
+            <>
+              <span className={css.statPill}>{t('stats.messages')} <strong className={css.statValue}>{overview?.messages ?? 0}</strong></span>
+              <span className={css.statPill}>{t('stats.conversations')} <strong className={css.statValue}>{overview?.conversations ?? 0}</strong></span>
+              <span className={css.statPill}>{t('stats.accounts')} <strong className={css.statValue}>{accountOptions.length}</strong></span>
+              <span className={css.statPill}>{t('stats.media')} <strong className={css.statValue}>{overview?.media ?? 0}</strong></span>
+              <span className={css.statPill}>{t('stats.transcribed')} <strong className={css.statValue}>{overview?.transcribed ?? 0}</strong></span>
+              <span className={clsx(css.statPill, speechReady && css.speechBadgeReady)}>
+                {speechReady ? t('ai.speechReady') : t('ai.speechUnavailable')}
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -455,15 +468,8 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
                 void controller.updateFilter({ accountId: undefined })
                 return
               }
-              try {
-                const parsed: unknown = JSON.parse(raw)
-                if (!Array.isArray(parsed) || parsed.length !== 2) return
-                const [src, acct] = parsed as [unknown, unknown]
-                if ((src !== 'wechat' && src !== 'wecom') || typeof acct !== 'string' || acct.length === 0) return
-                void controller.updateFilter({ source: src, accountId: acct })
-              } catch {
-                // Ignore malformed option values.
-              }
+              const picked = parseAccountOption(raw)
+              if (picked) void controller.updateFilter(picked)
             }}
           >
             <option value="">{t('filter.accountAll')}</option>

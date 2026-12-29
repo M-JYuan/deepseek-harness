@@ -1,9 +1,9 @@
 /* Branded WeChat AI Workbench styles using DSH theme tokens plus scoped teal/emerald accents. */
 
 .page {
-  --wxchat-accent: #0d9488;
-  --wxchat-accent-strong: #0f766e;
-  --wxchat-emerald: #059669;
+  --wxchat-accent: light-dark(#0d9488, #2dd4bf);
+  --wxchat-accent-strong: light-dark(#0f766e, #14b8a6);
+  --wxchat-emerald: light-dark(#059669, #34d399);
   --wxchat-accent-soft: color-mix(in srgb, var(--wxchat-accent) 11%, transparent);
   --wxchat-accent-border: color-mix(in srgb, var(--wxchat-accent) 32%, transparent);
   --wxchat-emerald-soft: color-mix(in srgb, var(--wxchat-emerald) 12%, transparent);
@@ -34,11 +34,6 @@
   line-height: 1.5;
 }
 
-:global(body[data-ds-dark-theme]) .page {
-  --wxchat-accent: #2dd4bf;
-  --wxchat-accent-strong: #14b8a6;
-  --wxchat-emerald: #34d399;
-}
 
 /* Brand row occupants */
 .brandMarkSvg {
@@ -47,32 +42,19 @@
 }
 
 .brandMarkBg {
-  fill: color-mix(in srgb, #0d9488 16%, transparent);
+  fill: light-dark(color-mix(in srgb, #0d9488 16%, transparent), color-mix(in srgb, #2dd4bf 20%, transparent));
 }
 
 .brandMarkStroke {
-  stroke: #0d9488;
+  stroke: light-dark(#0d9488, #2dd4bf);
 }
 
 .brandMarkDot {
-  fill: #059669;
+  fill: light-dark(#059669, #34d399);
 }
 
 .brandMarkSpark {
-  fill: #10b981;
-}
-
-:global(body[data-ds-dark-theme]) .brandMarkBg {
-  fill: color-mix(in srgb, #2dd4bf 20%, transparent);
-}
-
-:global(body[data-ds-dark-theme]) .brandMarkStroke {
-  stroke: #2dd4bf;
-}
-
-:global(body[data-ds-dark-theme]) .brandMarkDot,
-:global(body[data-ds-dark-theme]) .brandMarkSpark {
-  fill: #34d399;
+  fill: light-dark(#10b981, #34d399);
 }
 
 .brandWordmark {
@@ -460,13 +442,8 @@
 }
 
 .sourceBadgeWecom {
-  background: var(--dsw-static-blue-50);
-  color: var(--dsw-static-blue-600);
-}
-
-:global(body[data-ds-dark-theme]) .sourceBadgeWecom {
-  background: color-mix(in srgb, var(--dsw-static-blue-400) 18%, transparent);
-  color: var(--dsw-static-blue-300);
+  background: light-dark(var(--dsw-static-blue-50), color-mix(in srgb, var(--dsw-static-blue-400) 18%, transparent));
+  color: light-dark(var(--dsw-static-blue-600), var(--dsw-static-blue-300));
 }
 
 /* Message stream */

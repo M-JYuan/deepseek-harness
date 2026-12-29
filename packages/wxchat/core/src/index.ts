@@ -27,6 +27,6 @@ export default class WxchatHub extends Service {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'wxchatHub')
     this.archive = new Archive(config.dataRoot)
-    ctx.effect(() => () => this.archive.close(), 'wxchat: close local index')
+    ctx.effect(() => () => { this.archive.close() }, 'wxchat: close local index')
   }
 }

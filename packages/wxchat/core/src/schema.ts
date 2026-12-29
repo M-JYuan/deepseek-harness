@@ -32,7 +32,7 @@ PRAGMA user_version=${SCHEMA_VERSION};`
 function privatePath(root: string): string {
   if (root === ':memory:') return root
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  if (!lstatSync(root).isDirectory()) throw new Error('Invalid workbench directory')
+  if (!lstatSync(root).isDirectory()) throw /* plain-error: data-root validation fails loud at load */ new Error('Invalid workbench directory')
   chmodSync(root, 0o700)
   const path = join(root, 'hub.sqlite')
   try {
@@ -40,7 +40,7 @@ function privatePath(root: string): string {
   } catch (error) {
     if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST') throw error
     const stat = lstatSync(path)
-    if (!stat.isFile() || stat.nlink !== 1) throw new Error('Invalid workbench file')
+    if (!stat.isFile() || stat.nlink !== 1) throw /* plain-error: data-root validation fails loud at load */ new Error('Invalid workbench file')
     chmodSync(path, 0o600)
   }
   return path
@@ -63,7 +63,7 @@ export function openArchive(root: string): DatabaseSync {
         UPDATE media SET transcript=(SELECT localTranscript FROM messages WHERE messages.uid=media.messageUid)
         WHERE id IN (SELECT MAX(id) FROM media JOIN assets USING(digest) WHERE mime='audio/wav' GROUP BY messageUid);
         PRAGMA user_version=${SCHEMA_VERSION}`)
-    } else if (app !== APPLICATION_ID || version !== SCHEMA_VERSION) throw new Error('Unsupported archive schema')
+    } else if (app !== APPLICATION_ID || version !== SCHEMA_VERSION) throw /* plain-error: schema mismatch fails loud at load */ new Error('Unsupported archive schema')
     db.exec('COMMIT; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL')
     return db
   } catch (error) {

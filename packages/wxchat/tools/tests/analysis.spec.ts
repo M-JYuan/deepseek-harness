@@ -16,7 +16,8 @@ it('checks consent every time, bounds encoded output, and hides account/sender/c
     hub.aiEnabled = true
     for (const query of ['privateName', 'pr']) {
       expect(hub.archive.messages({ query })).not.toHaveLength(0)
-      expect(JSON.parse(analyze(hub, 'search_messages', { query })).data).toHaveLength(0)
+      const result = JSON.parse(analyze(hub, 'search_messages', { query })) as { data: unknown[] }
+      expect(result.data).toHaveLength(0)
     }
     const text = analyze(hub, 'search_messages', args)
     expect(text).not.toMatch(/privateName|privateAccount|13812345678|foo@example|abcdef/u)

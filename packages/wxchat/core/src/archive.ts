@@ -15,7 +15,7 @@ const joined = 'FROM messages m JOIN conversations c ON c.uid=m.convUid'
 
 function page(filter: Filter): [number, number] {
   const { limit = 50, offset = 0 } = filter
-  if (!Number.isSafeInteger(limit) || !Number.isSafeInteger(offset) || limit < 1 || offset < 0) throw new RangeError('Invalid page')
+  if (!Number.isSafeInteger(limit) || !Number.isSafeInteger(offset) || limit < 1 || offset < 0) throw /* plain-error: bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Invalid page')
   return [Math.min(limit, 150), offset]
 }
 
@@ -36,11 +36,11 @@ function where(filter: Filter, threads = false, includeSender = true): [string, 
   }
   const term = filter.query?.trim()
   if (term) {
-    if (term.length > 256 || term.includes('\0')) throw new RangeError('Invalid search')
+    if (term.length > 256 || term.includes('\0')) throw /* plain-error: bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Invalid search')
     if (threads) {
       parts.push('instr(lower(c.name),lower(?))>0')
       params.push(term)
-    } else if ([...term].length >= 3) {
+    } else if (Array.from(term).length >= 3) {
       parts.push('m.id IN (SELECT rowid FROM search WHERE search MATCH ?)')
       const columns = includeSender ? '' : '{text voiceTranscript localTranscript} : '
       params.push(`${columns}"${term.replaceAll('"', '""')}"`)
@@ -221,7 +221,7 @@ export class Archive {
    * @returns Counts by sender, type, day and hour, the last 24 hours of candidate items, or nothing for an unknown thread.
    */
   analysis(filter: Filter): ConversationAnalysis | undefined {
-    if (!filter.convUid) throw new RangeError('Invalid thread')
+    if (!filter.convUid) throw /* plain-error: bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Invalid thread')
     const scope = { convUid: filter.convUid, offset: 0 }
     const conversation = this.conversations({ ...scope, limit: 1 })[0]
     if (!conversation) return undefined
@@ -272,11 +272,11 @@ export class Archive {
     const name = input.name.split(/[\\/]/u).at(-1)?.slice(0, 180) || 'attachment'
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      if (!this.db.prepare('SELECT 1 FROM messages WHERE uid=?').get(input.messageUid)) throw new RangeError('Unknown message')
+      if (!this.db.prepare('SELECT 1 FROM messages WHERE uid=?').get(input.messageUid)) throw /* plain-error: bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Unknown message')
       this.db.prepare('INSERT OR IGNORE INTO assets VALUES(?,?,?)').run(digest, mime, input.bytes)
       this.db.prepare('INSERT OR IGNORE INTO media(messageUid,digest,name) VALUES(?,?,?)').run(input.messageUid, digest, name)
       const row = this.db.prepare('SELECT id,name,mime FROM media JOIN assets USING(digest) WHERE messageUid=? AND digest=?').get(input.messageUid, digest)
-      if (!row) throw new Error('Failed to attach file')
+      if (!row) throw /* plain-error: storage failure surfaces as gateway/internal */ new Error('Failed to attach file')
       this.db.exec('COMMIT')
       return attachment(row)
     } catch (error) {
@@ -292,7 +292,7 @@ export class Archive {
    */
   media(id: number): { messageUid: string; bytes: Uint8Array; mime: string } {
     const row = this.db.prepare('SELECT messageUid,bytes,mime FROM media JOIN assets USING(digest) WHERE id=?').get(id)
-    if (!(row?.bytes instanceof Uint8Array)) throw new RangeError('Unknown attachment')
+    if (!(row?.bytes instanceof Uint8Array)) throw /* plain-error: bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Unknown attachment')
     return { messageUid: String(row.messageUid), bytes: row.bytes, mime: String(row.mime) }
   }
 
@@ -305,7 +305,7 @@ export class Archive {
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const row = this.db.prepare('UPDATE media SET transcript=? WHERE id=? RETURNING messageUid').get(text, id)
-      if (!row) throw new RangeError('Unknown recording')
+      if (!row) throw /* plain-error: bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Unknown recording')
       this.db.prepare(`UPDATE messages SET localTranscript=(SELECT group_concat(transcript,char(10) ORDER BY id)
         FROM media WHERE messageUid=messages.uid AND transcript<>'') WHERE uid=?`).run(String(row.messageUid))
       this.db.exec('COMMIT')
