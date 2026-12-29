@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""
+微信本地采集运行时 —— 由 @deepseek-ai/dsh-wxchat-collector 以子进程方式调用（python3 wx_export.py <子命令>）。
+所有子命令都输出机器可读的 JSON：普通结果是一行一个 JSON 对象；带 --progress 的长任务在 stdout 逐行输出事件对象，
+以 {"type": "done"｜"error", ...} 结束。人类可读的进度写到 stderr。
+
+子命令：
+  status                                    环境、微信安装/运行状态、账号、密钥覆盖、镜像、wxkit
+  keys [--progress]                         抓取数据库密钥（要求微信已完全退出；会临时启动微信，扫码或自动登录）
+  list   --account <id>                     列出该账号本地会话（消息数、最近时间、类型、昵称）
+  collect --account <id> (--all | --conversations a,b) --out <dir> [--progress]
+                                            刷新镜像 → wxkit 导出 JSONL → 转为工作台行 → 每个会话一个分片文件
+
+环境变量：WX_EXPORT_HOME 工作目录（密钥、转储、报告、镜像；默认脚本目录）· WXKIT_BIN wxkit 路径 · WX_EXPORT_MIRROR 镜像目录
+退出码：0 成功 · 2 参数/环境错误 · 3 微信正在运行 · 4 缺少密钥 · 5 wxkit 缺失或失败
+"""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ARGV = sys.argv[1:]        # wxmirror/wxprobe 导入时会把 sys.argv 重置为占位值，先保存
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import wxmirror  # noqa: E402
+import wxprobe  # noqa: E402
+
+HUB_PLACEHOLDER = {"image": "[图片]", "voice": "[语音]", "emoji": "[表情]", "video": "[视频]", "file": "[文件]",
+                   "card": "[名片]", "sticker": "[表情]", "location": "[位置]", "other": "[其他]"}
+EXIT_ENV, EXIT_RUNNING, EXIT_NO_KEYS, EXIT_WXKIT = 2, 3, 4, 5
+
+
+def emit(obj):
+    """一行 JSON 到 stdout（事件流）。"""
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def result(obj):
+    """单结果输出。"""
+    emit(obj)
+
+
+def fail(code, message, **extra):
+    result({"type": "error", "code": code, "message": message, **extra})
+    sys.exit(code)
+
+
+# ───────────────────────── 环境探测 ─────────────────────────
+def find_wxkit():
+    exe = os.environ.get("WXKIT_BIN") or shutil.which("wxkit")
+    if not exe:
+        return None
+    try:
+        ver = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        ver = ""
+    return {"path": exe, "version": ver}
+
+
+def wechat_installed():
+    return Path(wxprobe.WECHAT_BIN).exists() or shutil.which("wechat") is not None
+
+
+def load_keys():
+    try:
+        return json.loads(wxprobe.KEYS_JSON.read_text()) if wxprobe.KEYS_JSON.exists() else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def key_coverage():
+    keys = load_keys()
+    dbs = wxprobe.load_dbs()
+    msg = [d for d in dbs if d["rel"].startswith("message/")]
+    return {"databases": len(dbs), "keyed": sum(d["salt"].hex() in keys for d in dbs),
+            "messageDatabases": len(msg), "messageKeyed": sum(d["salt"].hex() in keys for d in msg),
+            "missing": [d["rel"] for d in dbs if d["salt"].hex() not in keys]}
+
+
+def cmd_status(args):
+    running = wxprobe.wechat_running() if wechat_installed() else []
+    result({
+        "type": "status",
+        "python": sys.version.split()[0],
+        "platform": sys.platform,
+        "wechat": {"installed": wechat_installed(), "running": len(running)},
+        "accounts": [{"wxid": a[2], "dataDir": str(a[0] / a[1])} for a in wxprobe.accounts()],
+        "keys": key_coverage(),
+        "wxkit": find_wxkit(),
+        "home": str(wxprobe.HOME), "mirror": str(wxmirror.MIRROR_ROOT),
+    })
+
+
+# ───────────────────────── 密钥 ─────────────────────────
+def cmd_keys(args):
+    if not wechat_installed():
+        fail(EXIT_ENV, f"未找到微信（{wxprobe.WECHAT_BIN}）")
+    running = wxprobe.wechat_running()
+    if running:
+        fail(EXIT_RUNNING, "微信正在运行，请先完全退出微信（托盘图标也要退出）再获取密钥。", pids=running)
+    if args.progress:
+        emit({"type": "phase", "phase": "launch"})
+    with contextlib.redirect_stdout(sys.stderr):      # 探针的人类可读进度全部走 stderr
+        rc = wxprobe.capture()
+    if rc != 0:
+        fail(EXIT_ENV, "无法启动微信或转储内存，详见日志。")
+    if args.progress:
+        emit({"type": "phase", "phase": "scan"})
+    with contextlib.redirect_stdout(sys.stderr):
+        wxprobe.analyze()
+    cov = key_coverage()
+    if cov["messageKeyed"] == 0:
+        fail(EXIT_NO_KEYS, "未能从内存中找到任何消息库的密钥。请确认抓取时微信已登录并显示会话列表。", coverage=cov)
+    result({"type": "done", "coverage": cov})
+
+
+# ───────────────────────── 镜像 ─────────────────────────
+def mirror_account_dir(wxid):
+    return wxmirror.MIRROR_ROOT / "xwechat_files" / wxid / "db_storage"
+
+
+def mirror_fresh(keys):
+    """镜像里每个有密钥的库都不旧于源文件，且消息分片齐全。"""
+    for d in wxprobe.load_dbs():
+        if d["salt"].hex() not in keys:
+            continue
+        m = wxmirror.MIRROR_ROOT / "xwechat_files" / d["wxid"] / "db_storage" / d["rel"]
+        if not m.exists() or m.stat().st_mtime < Path(d["path"]).stat().st_mtime:
+            return False
+    return True
+
+
+def ensure_mirror(account):
+    keys = load_keys()
+    cov = key_coverage()
+    if cov["messageKeyed"] == 0:
+        fail(EXIT_NO_KEYS, "没有任何消息库的密钥。请先获取密钥（需完全退出微信）。", coverage=cov)
+    if not mirror_fresh(keys):
+        log("刷新明文镜像…")
+        stats = wxmirror.build_mirror(keys)
+        log(f"解密 {stats['dbs']} 个库，WAL 回放 {stats['wal_commits']} 次")
+    if not (mirror_account_dir(account) / "message").is_dir():
+        fail(EXIT_ENV, f"镜像中没有账号 {account} 的消息库。")
+
+
+# ───────────────────────── 会话枚举 ─────────────────────────
+def hub_label(v, limit=256):
+    if not isinstance(v, str):
+        return ""
+    return re.sub(r"[\x00-\x1f\x7f]", " ", v).strip()[:limit]
+
+
+def list_conversations(account, wxkit):
+    base = mirror_account_dir(account)
+    tabs, users, rows, last = set(), set(), {}, {}
+    for shard in sorted((base / "message").glob("message_*.db")):
+        if not shard.stem[len("message_"):].isdigit():
+            continue
+        con = sqlite3.connect(f"file:{shard}?mode=ro", uri=True)
+        for (t,) in con.execute("select name from sqlite_master where type='table' and name like 'Msg_%'"):
+            h = t[4:]
+            tabs.add(h)
+            rows[h] = rows.get(h, 0) + con.execute(f'select count(*) from "{t}"').fetchone()[0]
+            lt = con.execute(f'select max(create_time) from "{t}"').fetchone()[0]
+            last[h] = max(last.get(h, 0), lt or 0)
+        users |= {r[0] for r in con.execute("select distinct user_name from Name2Id") if r[0]}
+        con.close()
+    names = {}
+    for dbname in ("contact/contact.db", "session/session.db"):
+        p = base / dbname
+        if not p.exists():
+            continue
+        try:
+            con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+            for (t,) in con.execute("select name from sqlite_master where type='table'"):
+                cols = [c[1] for c in con.execute(f'pragma table_info("{t}")')]
+                idc = next((c for c in cols if c in ("username", "user_name", "chat_name")), None)
+                namec = next((c for c in cols if c in ("nick_name", "nickname", "display_name", "name", "remark")), None)
+                if idc and namec:
+                    try:
+                        for u, n in con.execute(f'select "{idc}", "{namec}" from "{t}"'):
+                            if isinstance(u, str) and isinstance(n, str) and n.strip():
+                                names.setdefault(u, hub_label(n))
+                    except sqlite3.Error:
+                        pass
+            con.close()
+        except sqlite3.Error:
+            pass
+    active = {}
+    if wxkit:
+        try:
+            r = subprocess.run([wxkit, "--wechat-data-dir", str(wxmirror.MIRROR_ROOT / "xwechat_files"), "--wxid", account,
+                                "--no-interactive", "sessions", "list", "--limit", "100000", "--include-hidden", "--json"],
+                               capture_output=True, text=True, timeout=120)
+            items = json.loads(r.stdout or "[]")
+            items = items if isinstance(items, list) else items.get("sessions", items.get("items", []))
+            active = {s["username"]: s for s in items if s.get("username")}
+        except (subprocess.SubprocessError, json.JSONDecodeError, AttributeError, TypeError):
+            active = {}
+    by_md5 = {hashlib.md5(u.encode()).hexdigest(): u for u in users}
+    out = []
+    for h in tabs:
+        u = by_md5.get(h)
+        if not u:
+            continue
+        out.append({"user": u, "name": hub_label((active.get(u) or {}).get("display_name")) or names.get(u) or "",
+                    "rows": rows.get(h, 0), "lastTime": last.get(h, 0),
+                    "kind": "group" if "@chatroom" in u else "chat", "hidden": u not in active})
+    out.sort(key=lambda c: (-c["lastTime"], c["user"]))
+    return out
+
+
+def cmd_list(args):
+    ensure_mirror(args.account)
+    convs = list_conversations(args.account, (find_wxkit() or {}).get("path"))
+    result({"type": "conversations", "account": args.account, "conversations": convs})
+
+
+# ───────────────────────── 采集 ─────────────────────────
+def to_hub_row(r, account):
+    conv_id = hub_label(r.get("chat_username"))
+    msg_id = str(r["server_id"]) if r.get("server_id") else f"{r.get('source_shard', '')}:{r.get('local_id', '')}"
+    try:
+        ts = int(r.get("create_time") or 0)
+    except (TypeError, ValueError):
+        ts = 0
+    if not conv_id or not msg_id or ts <= 0:
+        return None
+    kind = hub_label(r.get("msg_type"), 32) or "text"
+    text = r.get("content") if isinstance(r.get("content"), str) else ""
+    if not text.strip():
+        text = HUB_PLACEHOLDER.get(kind, f"[{kind}]") if kind != "text" else ""
+        if not text:
+            return None
+    return {"source": "wechat", "accountId": account, "convId": conv_id, "convName": hub_label(r.get("chat_name")) or conv_id,
+            "msgId": msg_id, "timestamp": ts, "senderName": hub_label(r.get("sender_name") or r.get("sender_username")) or "—",
+            "isSelf": bool(r.get("is_self")), "type": kind, "text": text[:65536]}
+
+
+def export_one(wxkit, account, conv, out_dir, seq):
+    """返回 (事件字典)。wxkit 原生 JSONL → 工作台行 → out_dir/<seq>.jsonl。"""
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "wxkit.jsonl"
+        r = subprocess.run([wxkit, "--wechat-data-dir", str(wxmirror.MIRROR_ROOT / "xwechat_files"), "--wxid", account,
+                            "--no-interactive", "messages", "export", "--chat", conv["user"], "--format", "jsonl",
+                            "--out", str(src), "--json"], capture_output=True, text=True, timeout=600)
+        if r.returncode != 0 or not src.exists():
+            err = (r.stderr or r.stdout).strip().splitlines()
+            return {"type": "skipped", "user": conv["user"], "name": conv["name"],
+                    "reason": "没有消息表（系统占位会话）" if "chat_not_found" in (r.stderr + r.stdout) else (err[0][:160] if err else f"wxkit 退出码 {r.returncode}")}
+        dst = out_dir / f"{seq:05d}.jsonl"
+        total = 0
+        with src.open(encoding="utf-8", errors="replace") as fi, dst.open("w", encoding="utf-8") as fo:
+            for line in fi:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = to_hub_row(json.loads(line), account)
+                except json.JSONDecodeError:
+                    obj = None
+                if obj is None:
+                    continue
+                fo.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029") + "\n")
+                total += 1
+        if total == 0:
+            dst.unlink(missing_ok=True)
+            return {"type": "skipped", "user": conv["user"], "name": conv["name"], "reason": "没有可导入的消息"}
+        return {"type": "conversation", "user": conv["user"], "name": conv["name"], "rows": total,
+                "file": str(dst), "sourceRows": conv["rows"]}
+
+
+def cmd_collect(args):
+    wxkit = find_wxkit()
+    if not wxkit:
+        fail(EXIT_WXKIT, "找不到 wxkit。请安装 https://github.com/liusheng22/wxkit 并加入 PATH，或在插件配置里设置 wxkitBin。")
+    ensure_mirror(args.account)
+    convs = list_conversations(args.account, wxkit["path"])
+    if args.conversations:
+        want = set(args.conversations.split(","))
+        convs = [c for c in convs if c["user"] in want]
+    if args.progress:
+        emit({"type": "phase", "phase": "export", "total": len(convs)})
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    done = skipped = messages = 0
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [(c, ex.submit(export_one, wxkit["path"], args.account, c, out_dir, i + 1)) for i, c in enumerate(convs)]
+        for c, f in futs:
+            try:
+                ev = f.result()
+            except Exception as e:  # noqa: BLE001
+                ev = {"type": "skipped", "user": c["user"], "name": c["name"], "reason": f"{type(e).__name__}: {e}"[:160]}
+            if ev["type"] == "conversation":
+                done += 1
+                messages += ev["rows"]
+            else:
+                skipped += 1
+            if args.progress:
+                emit(ev)
+    result({"type": "done", "account": args.account, "conversations": done, "skipped": skipped, "messages": messages,
+            "outDir": str(out_dir)})
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="wx_export.py")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status")
+    k = sub.add_parser("keys")
+    k.add_argument("--progress", action="store_true")
+    l = sub.add_parser("list")
+    l.add_argument("--account", required=True)
+    c = sub.add_parser("collect")
+    c.add_argument("--account", required=True)
+    c.add_argument("--conversations", help="逗号分隔的用户名；省略即全部")
+    c.add_argument("--out", required=True)
+    c.add_argument("--progress", action="store_true")
+    args = ap.parse_args(argv)
+    try:
+        {"status": cmd_status, "keys": cmd_keys, "list": cmd_list, "collect": cmd_collect}[args.cmd](args)
+    except SystemExit:
+        raise
+    except Exception as e:  # noqa: BLE001  任何未预料错误都以结构化形式报告
+        fail(EXIT_ENV, f"{type(e).__name__}: {e}")
+
+
+if __name__ == "__main__":
+    main(ARGV)

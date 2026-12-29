@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/wxchat/api/README.md
+/:
+  en: 0a75a74cbbbfb1bb
+  zh: 329c4036e83331c9
+/deepseek-ai-dsh-wxchat-api:
+  en: 9b330db841b4966d
+  zh: ec5ee2ff1935d90d
+/deepseek-ai-dsh-wxchat-api/summary:
+  en: b8a4b1ebf05d2dc4
+  zh: 380283cb91400d82
+/deepseek-ai-dsh-wxchat-api/table-of-contents:
+  en: ad2b0e35feb7cfd6
+  zh: cf07737cfe28d73e
+/deepseek-ai-dsh-wxchat-api/methods:
+  en: 7f63fa18c075bf7e
+  zh: a3957bdf5261861a
+/deepseek-ai-dsh-wxchat-api/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-wxchat-api/model-experience/owner-initiated-digest:
+  en: ea45eca0dc2ad61f
+  zh: 292de97827d72dfa
+/deepseek-ai-dsh-wxchat-api/model-experience/owner-initiated-digest/what-the-model-sees:
+  en: 0d1c055c84aeb653
+  zh: ddeaa99fa66a6249
+/deepseek-ai-dsh-wxchat-api/model-experience/owner-initiated-digest/token-effect:
+  en: 82572e7c4756818f
+  zh: df1949a73b3eae35
+/deepseek-ai-dsh-wxchat-api/model-experience/owner-initiated-digest/kv-cache-effect:
+  en: fbaed132e18e25e3
+  zh: 96887b564d867b3e
+/deepseek-ai-dsh-wxchat-api/known-limitations-and-deferred-work:
+  en: 8148fbf3b291a24e
+  zh: ff8587d46cd11540
+/deepseek-ai-dsh-wxchat-api/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: cdd2a143b725accd

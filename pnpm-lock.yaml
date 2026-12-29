@@ -4262,6 +4262,9 @@ importers:
       '@deepseek-ai/dsh-wxchat-api':
         specifier: workspace:*
         version: link:../../wxchat/api
+      '@deepseek-ai/dsh-wxchat-collector':
+        specifier: workspace:*
+        version: link:../../wxchat/collector
       '@deepseek-ai/dsh-wxchat-core':
         specifier: workspace:*
         version: link:../../wxchat/core
@@ -9132,6 +9135,9 @@ importers:
       '@deepseek-ai/dsh-wxchat-api':
         specifier: workspace:*
         version: link:../../wxchat/api
+      '@deepseek-ai/dsh-wxchat-collector':
+        specifier: workspace:*
+        version: link:../../wxchat/collector
       '@deepseek-ai/dsh-wxchat-core':
         specifier: workspace:*
         version: link:../../wxchat/core
@@ -25039,6 +25045,37 @@ importers:
       '@deepseek-ai/dsh-schedule':
         specifier: workspace:*
         version: link:../../schedule/schedule
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:*
+        version: link:../../typert/protocol
+      '@deepseek-ai/dsh-wxchat-core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/wxchat/collector:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:*
+        version: link:../../client/connection
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: workspace:*
+        version: link:../../host/webserver
+      '@deepseek-ai/dsh-subprocess':
+        specifier: workspace:*
+        version: link:../../subprocess/subprocess
+      '@deepseek-ai/dsh-subprocess-local':
+        specifier: workspace:*
+        version: link:../../subprocess/subprocess-local
+      '@deepseek-ai/dsh-timeout':
+        specifier: workspace:*
+        version: link:../../util/timeout
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:*
         version: link:../../typert/protocol

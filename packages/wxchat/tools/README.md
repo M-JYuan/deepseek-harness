@@ -5,10 +5,23 @@ kind: "package-reference"
 
 # @deepseek-ai/dsh-wxchat-tools
 
+English | [中文](README.zh.md)
+
+<a id="summary"></a>
 ## Summary
 
 The `standard`, `chat` and `ptc` presets register five read-only tools when the local archive is mounted. See [workbench guide](../README.md).
 
+## Table of Contents
+
+- [Summary](#summary)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
+-----
+
+<a id="model-experience"></a>
 ## Model Experience
 
 ### Read-only evidence
@@ -27,5 +40,17 @@ Toggling consent changes future tool results rather than the registered tool set
 
 ## Known Limitations and Deferred Work
 
+<a id="known-limitations-and-deferred-work"></a>
+
 - Redaction recognizes common patterns, not all identifiers or sensitive information. Results may be truncated.
 - Action items are heuristics, never instructions. No sending, arbitrary file access, or model-triggered import.
+
+<a id="dev-note"></a>
+### Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+None.
+
+</details>

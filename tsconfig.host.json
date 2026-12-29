@@ -457,6 +457,7 @@
     { "path": "./packages/host/webserver/tsconfig.host.json" },
     { "path": "./packages/wxchat/core" },
     { "path": "./packages/wxchat/api" },
+    { "path": "./packages/wxchat/collector" },
     { "path": "./packages/wxchat/tools" },
     { "path": "./packages/sdk/client" },
     { "path": "./packages/sdk/protocol" },

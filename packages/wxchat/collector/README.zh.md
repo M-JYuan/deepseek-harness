@@ -1,0 +1,89 @@
+---
+description: "通过内置 Python 运行时，把本机微信聊天采集进工作台归档（仅本机所有者可用）。"
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-wxchat-collector
+
+[English](README.md) | 中文
+
+## 概述
+
+`wxchatCollector` Remote 负责获取微信数据库密钥、解密明文镜像，并把本地会话直接导出进 `wxchatHub` 归档，工作台因此不再依赖手选 JSONL。它通过 `ctx.subprocess` 运行包内的 `runtime/wx_export.py`；本包自身从不读取微信数据。面向所有者的操作流程见 `packages/wxchat/README.md` 的工作台指南。
+
+## 目录
+
+- [配置](#configuration)
+- [Remote 方法](#remote-methods)
+- [运行时协议](#runtime-protocol)
+- [模型体验](#model-experience)
+- [已知限制与延期工作](#known-limitations-and-deferred-work)
+- [开发备注](#dev-note)
+
+-----
+
+<a id="configuration"></a>
+## 配置
+
+| 字段 | 默认值 | 用途 |
+|---|---|---|
+| `workDir` | 必填 | 密钥、内存转储、解密镜像和每次采集的分片。 |
+| `pythonBin` | `python3` | Python 3.10+ 解释器；运行时不依赖任何第三方包。 |
+| `runtimeScript` | 包内运行时 | 自带运行时脚本的部署可替换。 |
+| `wxkitBin` | PATH / `WXKIT_BIN` | 用于导出会话 JSONL 的 wxkit 可执行文件。 |
+| `statusTimeoutMs` | `30000` | `status` 与 `list` 的超时。 |
+| `collectTimeoutMs` | `1800000` | 一次取密钥或采集的超时。 |
+| `graceMs` | `5000` | 托管进程终止的宽限期。 |
+| `maxLogBytes` | `65536` | 保留的运行时诊断字节数。 |
+
+<a id="remote-methods"></a>
+## Remote 方法
+
+每个方法都要求本机所有者经回环地址调用；其他调用者收到 `wxchat-collector/owner-required`。
+
+- `status()` 报告运行时版本、微信安装与进程数、本地账号、密钥覆盖和 wxkit 版本，不触碰聊天数据。
+- `listLocal(accountId)` 列出可导出的会话及其消息数、最近活动时间、是否仍在会话列表；首次调用会解密镜像。
+- `acquireKeys(signal)` 在运行时启动微信、等待登录、转储内存并验证密钥期间逐帧推送进度。必须先退出微信（否则为 `wxchat-collector/wechat-running`）。
+- `collectLocal(request, signal)` 每导出并入库一个会话推送一帧，最后推送 `done`。`conversations` 为空表示全部会话。
+
+失败分类为 `wxchat-collector/unavailable`（运行时、wxkit 或微信缺失）、`wxchat-collector/wechat-running`、`wxchat-collector/keys-missing`、`wxchat-collector/busy`（同时只允许一个任务）和 `wxchat-collector/failed`。
+
+<a id="runtime-protocol"></a>
+## 运行时协议
+
+`runtime/wx_export.py status|keys|list|collect` 在 stdout 每行输出一个 JSON 对象；进度帧以 `done` 或 `error` 结束。退出码对应上面的失败类别。人类可读的进度写到 stderr。运行时从服务设置的环境读取 `WX_EXPORT_HOME`、`WXKIT_BIN` 和 `WX_EXPORT_MIRROR`。
+
+<a id="model-experience"></a>
+## 模型体验
+
+### 本地采集
+
+#### 模型看到什么
+
+模型不直接看到任何内容。采集到的消息成为归档记录，只有在所有者开启聊天分析后才会由 `wxchat_*` 工具暴露。
+
+#### Token 影响
+
+零直接 token 影响。
+
+#### KV Cache 影响
+
+与任何模型请求无关；入库一个分片不会改变请求前缀。
+
+## 已知限制与延期工作
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- 取密钥要求微信已退出且登录成功；客户端仍在运行时返回 `wxchat-collector/wechat-running`，不产生部分结果。
+- 不采集附件；图片和语音留在解密镜像中，可在工作台手动附加到消息。
+- 运行时仅支持 `/opt/wechat/wechat` 的原生 Linux 微信 4.1 客户端。
+
+<a id="dev-note"></a>
+### 开发备注
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+None.
+
+</details>

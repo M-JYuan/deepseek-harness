@@ -1,0 +1,119 @@
+/** Owner gating, runtime line protocol, exit-code mapping, shard ingest and single-flight behavior. */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import Hub from '@deepseek-ai/dsh-wxchat-core'
+import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
+import { afterEach, expect, it } from 'vitest'
+import { splitBatches } from '../src/batches.ts'
+import Collector from '../src/index.ts'
+
+const roots: Context[] = []
+afterEach(async () => { await Promise.all(roots.splice(0).map(ctx => ctx.fiber.dispose())) })
+const fixtureScript = join(import.meta.dirname, 'fixtures', 'runtime.mjs')
+
+async function fixture(env: NodeJS.ProcessEnv = {}) {
+  const workDir = await mkdtemp(join(tmpdir(), 'dsh-wxchat-collector-'))
+  const previous = { ...process.env }
+  Object.assign(process.env, env)
+  const ctx = new Context()
+  roots.push(ctx)
+  await ctx.plugin(LocalSubprocessRuntime)
+  ctx.provide('webServer', { host: '127.0.0.1' } as never)
+  ctx.provide('connection', { allowsRemoteAuthorities: false } as never)
+  const hub = new Hub(ctx, { dataRoot: join(workDir, 'archive') })
+  const collector = new Collector(ctx, { pythonBin: process.execPath, runtimeScript: fixtureScript, workDir,
+    statusTimeoutMs: 30_000, collectTimeoutMs: 60_000, graceMs: 1_000, maxLogBytes: 65_536 })
+  const owner = ctx.extend({ invocation: { peer: { principal: { kind: 'owner' } }, signal: new AbortController().signal } })
+  const guest = ctx.extend({ invocation: { peer: { principal: { kind: 'guest' } } } })
+  const dispose = async () => {
+    hub.archive.close()
+    for (const key of Object.keys(process.env)) if (!(key in previous)) Reflect.deleteProperty(process.env, key)
+    Object.assign(process.env, previous)
+    await rm(workDir, { recursive: true, force: true })
+  }
+  return { owner: owner.wxchatCollector, guest: guest.wxchatCollector, hub, collector, dispose }
+}
+
+const signal = (): AbortSignal => new AbortController().signal
+
+async function collect(remote: typeof Collector.prototype, request: { accountId: string; conversations: readonly string[] }) {
+  const frames: unknown[] = []
+  for await (const frame of remote.collectLocal(request, signal())) frames.push(frame)
+  return frames
+}
+
+it('refuses non-owner callers on every method', async () => {
+  const { guest, dispose } = await fixture()
+  try {
+    await expect(guest.status(signal())).rejects.toMatchObject({ code: 'wxchat-collector/owner-required' })
+    await expect(guest.listLocal('wxid_fixture', signal())).rejects.toMatchObject({ code: 'wxchat-collector/owner-required' })
+    await expect(collect(guest, { accountId: 'wxid_fixture', conversations: [] })).rejects.toMatchObject({ code: 'wxchat-collector/owner-required' })
+  } finally { await dispose() }
+})
+
+it('reports environment facts and local threads through the runtime', async () => {
+  const { owner, dispose } = await fixture({ FIXTURE_RUNNING: '2' })
+  try {
+    expect(await owner.status(signal())).toMatchObject({ python: '3.12.0', wechat: { running: 2 }, keys: { messageKeyed: 1 }, wxkit: { version: 'wxkit 0.10.1' } })
+    expect(await owner.listLocal('wxid_fixture', signal())).toMatchObject([{ user: 'group@chatroom', rows: 600 }, { user: 'peer', hidden: true }])
+    await expect(owner.listLocal('', signal())).rejects.toMatchObject({ code: 'gateway/bad-request' })
+  } finally { await dispose() }
+})
+
+it('maps runtime exit codes to classified failures', async () => {
+  const { owner, dispose } = await fixture({ FIXTURE_FAIL_EXIT: '3' })
+  try {
+    const frames: unknown[] = []
+    await expect((async () => { for await (const frame of owner.acquireKeys(signal())) frames.push(frame) })())
+      .rejects.toMatchObject({ code: 'wxchat-collector/wechat-running' })
+    expect(frames).toEqual([])
+  } finally { await dispose() }
+})
+
+it('streams key acquisition phases', async () => {
+  const { owner, dispose } = await fixture()
+  try {
+    const frames: unknown[] = []
+    for await (const frame of owner.acquireKeys(signal())) frames.push(frame)
+    expect(frames).toMatchObject([{ type: 'phase', phase: 'launch' }, { type: 'phase', phase: 'scan' }, { type: 'done', conversations: 0 }])
+  } finally { await dispose() }
+})
+
+it('refuses a second runtime run while a collection is active', async () => {
+  const { owner, dispose } = await fixture({ FIXTURE_COLLECT_DELAY_MS: '400' })
+  try {
+    const stream = owner.collectLocal({ accountId: 'wxid_fixture', conversations: [] }, signal())[Symbol.asyncIterator]()
+    expect(await stream.next()).toMatchObject({ value: { type: 'phase', phase: 'export' } })
+    await expect(owner.acquireKeys(signal())[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: 'wxchat-collector/busy' })
+    while (!(await stream.next()).done) { /* drain to completion */ }
+  } finally { await dispose() }
+})
+
+it('ingests every exported shard into the archive and reports per-thread counts', async () => {
+  const { owner, hub, dispose } = await fixture()
+  try {
+    const frames = await collect(owner, { accountId: 'wxid_fixture', conversations: [] })
+    expect(frames).toMatchObject([
+      { type: 'phase', phase: 'export', total: 3 },
+      { type: 'conversation', user: 'group@chatroom', name: '项目组', rows: 600, added: 600, rejected: 0 },
+      { type: 'conversation', user: 'peer', rows: 3, added: 3 },
+      { type: 'skipped', user: 'placeholder', reason: '没有消息表（系统占位会话）' },
+      { type: 'done', conversations: 2, skipped: 1, messages: 603 },
+    ])
+    expect(hub.archive.overview(false, false)).toMatchObject({ messages: 603, conversations: 2 })
+    expect(hub.archive.conversations({ accountId: 'wxid_fixture' }).map(thread => thread.messageCount)).toEqual([600, 3])
+    const again = await collect(owner, { accountId: 'wxid_fixture', conversations: ['peer'] })
+    expect(again).toMatchObject([{ type: 'phase' }, { type: 'conversation', user: 'peer', rows: 3, added: 0, unchanged: 3 }, { type: 'done', messages: 3 }])
+  } finally { await dispose() }
+})
+
+it('splits shard lines into archive-sized transactions', () => {
+  const rows = Array.from({ length: 1_201 }, (_, i) => `{"msgId":"${i}"}`)
+  const batches = splitBatches(rows)
+  expect(batches.map(batch => batch.length)).toEqual([500, 500, 201])
+  const heavy = Array.from({ length: 40 }, () => JSON.stringify({ text: 'x'.repeat(30_000) }))
+  expect(splitBatches(heavy).map(batch => batch.length)).toEqual([17, 17, 6])
+  expect(splitBatches([])).toEqual([])
+})

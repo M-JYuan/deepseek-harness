@@ -5,14 +5,22 @@ import type {
   AccountStats,
   ActionItem,
   Attachment,
+  CollectorEvent,
+  CollectorStatus,
+  CollectRequest,
   Conversation,
+  ConversationAnalysis,
+  DayStat,
   Digest,
   Filter,
   ImportBatch,
   ImportResult,
+  LocalConversation,
   Message,
   Overview,
+  ParticipantStat,
   Source,
+  TypeStat,
   Upload,
   Workbench,
 } from '@deepseek-ai/dsh-wxchat-core/types'
@@ -22,14 +30,22 @@ export type {
   AccountStats,
   ActionItem,
   Attachment,
+  CollectorEvent,
+  CollectorStatus,
+  CollectRequest,
   Conversation,
+  ConversationAnalysis,
+  DayStat,
   Digest,
   Filter,
   ImportBatch,
   ImportResult,
+  LocalConversation,
   Message,
   Overview,
+  ParticipantStat,
   Source,
+  TypeStat,
   Upload,
   Workbench,
 }
@@ -41,8 +57,16 @@ export type WxchatRemote = {
   ) => Promise<RemoteResult<RemoteDecoded<Awaited<ReturnType<Workbench[K]>>>>>
 }
 
+/** Remote face matching the generated `wxchatCollector` namespace; stream methods stay async-iterable. */
+export type WxchatCollectorRemote = {
+  status: (signal?: AbortSignal) => Promise<RemoteResult<RemoteDecoded<CollectorStatus>>>
+  listLocal: (accountId: string, signal?: AbortSignal) => Promise<RemoteResult<RemoteDecoded<LocalConversation[]>>>
+  acquireKeys: (signal?: AbortSignal) => AsyncIterable<RemoteDecoded<CollectorEvent>>
+  collectLocal: (request: CollectRequest, signal?: AbortSignal) => AsyncIterable<RemoteDecoded<CollectorEvent>>
+}
+
 /** Primary view tabs inside the workbench main panel. */
-export type WorkbenchTab = 'conversations' | 'search' | 'digest' | 'import'
+export type WorkbenchTab = 'conversations' | 'search' | 'digest' | 'collect' | 'import'
 
 /** Date preset for the daily digest view. */
 export type DigestPreset = 'today' | '24h' | '7d' | 'custom'
@@ -81,6 +105,29 @@ export interface MediaPreview {
   readonly name: string
   readonly mime: string
   readonly url: string
+}
+
+/** One progress line, translated at render time. */
+export interface CollectLogLine {
+  readonly key: 'collect.phaseLaunch' | 'collect.phaseScan' | 'collect.phaseExport' | 'collect.phaseIngest' | 'collect.logIngested' | 'collect.logSkipped'
+  readonly vars?: Readonly<Record<string, unknown>> | undefined
+}
+
+/** Live progress of one local key acquisition or collection run. */
+export interface CollectProgress {
+  readonly status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'
+  readonly phase: 'launch' | 'scan' | 'export' | 'ingest' | null
+  readonly total: number
+  readonly done: number
+  readonly skipped: number
+  readonly messages: number
+  readonly added: number
+  readonly updated: number
+  readonly unchanged: number
+  readonly rejected: number
+  readonly current: string
+  readonly log: readonly CollectLogLine[]
+  readonly error?: string | undefined
 }
 
 /** Transient user feedback banner inside the workbench. */
@@ -131,5 +178,19 @@ export interface WorkbenchState {
   readonly previews: Readonly<Record<number, MediaPreview>>
   readonly scheduleBusy: boolean
   readonly lastScheduleId: string | null
+  readonly collectorStatus: 'idle' | 'loading' | 'ready' | 'error'
+  readonly collector: CollectorStatus | null
+  readonly collectorError?: string | undefined
+  readonly localStatus: 'idle' | 'loading' | 'ready' | 'error'
+  readonly localAccount: string | null
+  readonly localConversations: readonly LocalConversation[]
+  readonly localError?: string | undefined
+  readonly localQuery: string
+  readonly localSelected: readonly string[]
+  readonly collectProgress: CollectProgress
+  readonly analysisConvUid: string | null
+  readonly analysisStatus: 'idle' | 'loading' | 'ready' | 'error'
+  readonly analysis: ConversationAnalysis | null
+  readonly analysisError?: string | undefined
   readonly notice: WorkbenchNotice | null
 }

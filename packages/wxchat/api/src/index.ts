@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-schedule'
 import type {} from '@deepseek-ai/dsh-wxchat-core'
-import type { Attachment, Conversation, Digest, Filter, ImportBatch, ImportResult, Message, Overview, Upload } from '@deepseek-ai/dsh-wxchat-core/types'
+import type { Attachment, Conversation, ConversationAnalysis, Digest, Filter, ImportBatch, ImportResult, Message, Overview, Upload } from '@deepseek-ai/dsh-wxchat-core/types'
 import { isLoopbackHost } from '@deepseek-ai/dsh-host-webserver'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { detectMedia, localSpeech, transcribeLocal } from './media.ts'
@@ -20,6 +20,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'wxchat/owner-required': Record<string, never>
     /** A locally enabled provider or explicit consent is missing. */
     'wxchat/unavailable': Record<string, never>
+    /** No imported thread carries the supplied reference. */
+    'wxchat/not-found': Record<string, never>
   }
 }
 
@@ -129,6 +131,18 @@ export default class WxchatController extends TypertRemoteService {
   @Remote
   async digest(filter: Filter): Promise<Digest> {
     return checked(() => this.owner().archive.digest(filter))
+  }
+
+  /**
+   * Aggregate one thread without calling a model.
+   * @param filter - Thread reference; `convUid` is required and time bounds are ignored.
+   * @returns Counts by sender, type, day and hour with the last week of candidate items.
+   */
+  @Remote
+  async analyze(filter: Filter): Promise<ConversationAnalysis> {
+    const result = checked(() => this.owner().archive.analysis(filter))
+    if (!result) throw new RemoteError('wxchat/not-found', 'Unknown conversation.', {})
+    return result
   }
 
   /**

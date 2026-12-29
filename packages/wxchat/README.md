@@ -3,43 +3,74 @@ description: "Local WeChat and WeCom analysis for the Harness web and desktop pr
 kind: "package-group"
 ---
 
-# 微信AI工作台
+# WeChat AI Workbench
 
-## 使用
+English | [中文](README.zh.md)
 
-在仓库根目录运行 `corepack pnpm install`、`corepack pnpm run build:artifacts`，再运行 `corepack pnpm dsh web`。使用本地工作台入口而不是全局旧版 `dsh`。首次启动如需选择语言或完成引导，请按界面提示操作。导入和检索不需要配置模型。
+<a id="summary"></a>
+## Summary
 
-1. 在工作台选择「个人微信」或「企业微信」，填写本地账号标签。隔离不同账号时不要复用标签。
-2. 选择你有权处理的 UTF-8 JSONL 文件。每行一条消息。下面两行是虚构示例，可直接保存为 JSONL 测试。
+This group is the AI workbench for local WeChat history: `core` keeps an account-scoped local archive, `api` exposes the owner-only Remote, `tools` registers consent-gated read-only tools for models, `collector` optionally acquires keys from the local WeChat client, decrypts the stores and collects threads, and `ui-wxchat-workbench` is the browser interface.
+
+## Table of Contents
+
+- [Summary](#summary)
+- [Usage](#usage)
+- [Data boundary](#data-boundary)
+- [Components](#components)
+- [Dev Note](#dev-note)
+
+-----
+
+<a id="usage"></a>
+## Usage
+
+Run `corepack pnpm install` and `corepack pnpm run build:artifacts` at the repository root, then `corepack pnpm dsh web`. Use the local workbench entry instead of a stale global `dsh`. Follow the prompts if the first start asks for a language or onboarding. Importing and searching need no model configuration.
+
+### Collect local WeChat automatically (recommended)
+
+1. Open the "Local collection" tab. It shows the Python runtime, WeChat installation and process state, database key coverage and the wxkit version.
+2. Without keys, quit WeChat completely (including the tray icon) and click "Acquire keys": the plugin launches WeChat temporarily, waits for a QR scan or automatic login, dumps memory once the chat list appears, verifies and saves the keys, then closes WeChat. Keys stay in `$DSH_HOME/wxchat/collector/`.
+3. Click "List threads", pick the threads to collect (or "Collect all"). Exported threads are written into the archive directly with per-thread progress; collecting a thread again only updates changed messages.
+4. Select a thread in "Conversations" and click "Analyze" to see participants, types, per-day and per-hour distribution and the last week of candidate follow-ups; with AI consent enabled, one click produces the prompt that asks the model to analyze it.
+
+### Import JSONL by hand
+
+1. In the workbench choose "Personal WeChat" or "WeCom" and enter a local account label. Do not reuse a label to isolate accounts.
+2. Choose UTF-8 JSONL files you are entitled to process, one message per line. The two fictional lines below can be saved as a test file.
 
 ```jsonl
 {"convId":"demo","convName":"产品讨论","msgId":"1","timestamp":1798502400,"senderName":"小林","text":"请确认明天的交付时间。"}
 {"convId":"demo","convName":"产品讨论","msgId":"2","timestamp":1798502460,"senderName":"我","isSelf":true,"text":"明天下午三点交付。"}
 ```
 
-3. 再次导入时，来源、账号、会话 ID 和消息 ID 一致的记录会更新而不重复。原文件中缺少的记录不会从本地删除。每个批次独立提交，中断后可重选同一文件。请将长整数 ID 写成字符串；不安全的数值 ID 会被拒绝。若行内包含 `account_id` 或 `accountId`，应与所选标签一致。
-4. 按人名、消息正文或转写文字搜索。日报和待办是候选线索：统计覆盖查询时间窗，待办抽取最多看最近 150 条消息，点击引用查看上下文。问题后面有本人发言不等于已解决。
-5. 可以为消息附上不超过 4 MiB 的 PNG、JPEG、WebP、WAV 或 MP3 文件。转写仅处理不超过 120 秒的 PCM16 WAV（单/双声道，8–96 kHz），需在语音插件中准备好本机 SenseVoice 模型；不可用时不会改用云转写。
+3. On re-import, records with the same source, account, conversation ID and message ID update instead of duplicating. Records absent from the new file are not deleted locally. Each batch commits independently, so an interrupted import resumes by selecting the same file. Write long integer IDs as strings; unsafe numeric IDs are rejected. A row carrying `account_id` or `accountId` must match the selected label.
+4. Search by sender name, message text or transcript. Digests and to-dos are candidate leads: statistics cover the queried window, to-do extraction looks at the latest 150 messages, and citations open the context. A question followed by your own message is not necessarily resolved.
+5. Attach up to 4 MiB PNG, JPEG, WebP, WAV or MP3 files to messages. Transcription handles PCM16 WAV up to 120 seconds (mono or stereo, 8–96 kHz) only and needs the local SenseVoice model prepared by the voice plugin; cloud transcription is never used as a fallback.
 
-### 从本机微信导出后导入
+### Produce JSONL with an external tool
 
-微信客户端的数据库经过加密，工作台不读取客户端、密钥或进程。要导入本机历史，先用独立的导出工具 wechat-export（包装 [wxkit](https://github.com/liusheng22/wxkit)，在本机单独运行，负责密钥与解密）生成明文 JSONL，再按上面的步骤手选文件导入：
+Without the collector, the separate wechat-export tool (built on [wxkit](https://github.com/liusheng22/wxkit), run on this machine, owning keys and decryption) produces plain JSONL for the manual import above: `python3 export_all.py --no-html` writes `工作台JSONL/<account>.NNN.jsonl` in the workbench's field layout, so select every file at once; the workbench batches at ≤500 rows and resumes without duplicates after an interruption. Field mapping: `convId`←thread username, `convName`←thread name, `msgId`←`server_id` string, `timestamp`←`create_time` seconds, `senderName`←sender, `isSelf`←own message, `type`←wxkit message type, `text`←body or media placeholder. JSONL carries no attachments; find decrypted files under each thread's `_assets/` in the export directory and upload them to the message by hand (≤4 MiB).
 
-```bash
-python3 export_all.py --no-html        # 只生成「工作台JSONL」，不导出 HTML 与媒体；重复运行只处理有变化的会话
-```
+<a id="data-boundary"></a>
+## Data boundary
 
-导出目录下的 `工作台JSONL/<账号>.NNN.jsonl` 已按工作台字段生成，一次选中该目录下全部文件即可；工作台会自动按 ≤500 行分批提交，中断后重选同一批文件会继续而不重复。字段对应关系：`convId`←会话用户名，`convName`←会话名称，`msgId`←`server_id` 字符串（分片间 `local_id` 会重号），`timestamp`←`create_time` 秒，`senderName`←发送者，`isSelf`←是否本人，`type`←wxkit 消息类型，`text`←正文或媒体占位符（如 `[图片]`、`[语音]`）。
+- The import panel accepts only hand-selected plain exports and attachments. "Local collection" is an explicit, optional capability: after the owner clicks, it reads the local WeChat client's process memory to derive database keys, decrypts the local stores and writes the archive; keys and the decrypted mirror live unencrypted in `$DSH_HOME/wxchat/collector/`, so use it only on a trusted machine. Nothing else is read (no clipboard, no other projects) and no message is ever sent to a contact. It is not a live client connector and cannot recover missing records. Both sources adapt by field, but arbitrary third-party formats are not guaranteed to import.
+- The index, message text and attachments live in `$DSH_HOME/wxchat/hub.sqlite` without database encryption. Protect the system account and backups and run only on a trusted machine. After the workbench stops, back up and then remove the whole `wxchat` data directory to clear the local archive. Generated Harness session history and external model-provider records are not cleared.
+- Data endpoints are served only to owner connections on loopback without remote trust authorities. Model access is off by default; once enabled, supported sessions on this Host can query the whole archive through tools, and new queries stop when consent is withdrawn or the Host restarts. Tools filter common phone, email, link and credential patterns but cannot guarantee anonymity; model output and tool results may be retained in session history or sent to the chosen provider. Keep sensitive content to local search.
+- The daily digest is created explicitly through the Harness schedule, depends on an available model and needs the workbench running. The task persists; after a restart, read consent must be enabled again before it can query. Pause or delete unwanted tasks on the schedule page.
 
-JSONL 不携带附件。需要为某条消息附加图片或语音时，在导出目录各会话的 `_assets/` 中找到已解密的文件，在工作台按消息上传（≤4 MiB）。
+<a id="components"></a>
+## Components
 
-## 数据边界
+[Architecture and events](../../docs/architecture.md) · [Tool mechanics](../../docs/subsystems/tools.md) · [Data layer](core/README.md) · [Typert interface](api/README.md) · [Model tools](tools/README.md) · [Local collector](collector/README.md) · [Workbench UI](../client/ui-wxchat-workbench/README.md)
 
-- 只接受手选的明文导出记录和附件。不读取聊天客户端、密钥、系统剪贴板或其他项目，也不向联系人发送消息。不是实时客户端连接器，无法恢复缺失的记录。两个来源可按字段适配，但不保证任意第三方格式都可直接导入。
-- 索引、原文和附件存储在 `$DSH_HOME/wxchat/hub.sqlite`，不做数据库加密。请保护系统账号与备份，仅在可信本机运行。停止工作台后，可先备份再移除整个 `wxchat` 数据目录来清空本地归档。不会清除已经生成的 Harness 会话历史或外部模型服务记录。
-- 只在回环地址、无外部信任主机的所有者连接中提供数据接口。模型读取默认关闭，启用后本机该 Host 的受支持会话可通过工具查询整个归档，关闭授权或重启 Host 后停止新查询。工具过滤常见电话、邮箱、链接、凭据等格式，但不能保证匿名；模型返回内容和工具结果可能被保留在会话历史，或发送给所选模型服务商。敏感内容请仅在本地检索。
-- 每日摘要通过 Harness 的计划任务显式创建，依赖可用的模型，工作台需运行。任务会保留，重启后需重新启用读取权限才可查询；请到计划任务页暂停或删除不再需要的任务。
+<a id="dev-note"></a>
+## Dev Note
 
-## 组成
+<details>
+<summary>Working context for maintainers — click to expand</summary>
 
-[架构与事件](../../docs/architecture.zh.md) · [工具机制](../../docs/subsystems/tools.md) · [数据层](core/README.md) · [Typert 接口](api/README.md) · [模型工具](tools/README.md) · [工作台界面](../client/ui-wxchat-workbench/README.md)
+None.
+
+</details>

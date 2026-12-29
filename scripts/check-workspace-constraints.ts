@@ -245,6 +245,8 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   // The DingTalk entry skill travels with the package; the plugin copies it beside the downloaded guides.
   '@deepseek-ai/dsh-dingtalk': ['skills'],
   '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice': ['runtime/assets.json'],
+  // The local WeChat collector ships its Python runtime beside the emitted Host entry.
+  '@deepseek-ai/dsh-wxchat-collector': ['runtime/*.py'],
   // Node profile configuration and process bootstraps have separate bundles.
   '@deepseek-ai/dsh-ptc-runtime-node': ['lib/process.js', 'lib/persistent-process.js'],
   // The Inspector owns a Worker, a mirrored frontend, and its agent skill outside package export paths.

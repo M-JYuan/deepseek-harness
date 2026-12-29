@@ -1,0 +1,241 @@
+/**
+ * Runs the bundled `runtime/wx_export.py` through the subprocess seam and translates its
+ * line protocol and exit codes into typed values and Remote failures. One child at a time.
+ */
+import { createInterface } from 'node:readline'
+import { SubprocessExecutableNotFoundError, type SubprocessHandle, type SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import type { CollectorStatus, LocalConversation } from '@deepseek-ai/dsh-wxchat-core/types'
+import type { Config } from './config.ts'
+export type { RuntimeEvent } from './frames.ts'
+import { parseConversations, parseEvent, parseStatus, type RuntimeEvent } from './frames.ts'
+
+/** Exit codes declared by `runtime/wx_export.py`. */
+const EXIT_FAILED = 2
+const EXIT_RUNNING = 3
+const EXIT_NO_KEYS = 4
+const EXIT_WXKIT = 5
+
+/** One parsed stdout line of the runtime. */
+type Frame = Record<string, unknown>
+
+/**
+ * Decode runtime frames before they reach a caller.
+ * @param onEvent - Caller callback receiving typed frames only.
+ * @returns Callback suitable for `run`.
+ */
+function decoded(onEvent: (event: RuntimeEvent) => Promise<void>): (frame: Frame) => Promise<void> {
+  return (frame) => {
+    const event = parseEvent(frame)
+    return event === undefined ? Promise.resolve() : onEvent(event)
+  }
+}
+
+/** Outcome of one runtime run: the final frame, every progress frame, and the stderr tail. */
+interface RunResult {
+  readonly final: Frame
+  readonly events: readonly Frame[]
+  readonly stderr: string
+}
+
+/**
+ * Fail the way the runtime classified its own exit.
+ * @param code - Runtime exit code, or `null` when a signal ended it.
+ * @param message - Message from the runtime's error frame, when present.
+ * @param stderr - Diagnostic tail for unclassified exits.
+ */
+function remoteFailure(code: number | null, message: string | undefined, stderr: string): RemoteError {
+  const detail = message?.trim() || stderr.trim().slice(-400) || `runtime exited with ${String(code)}`
+  switch (code) {
+    case EXIT_RUNNING:
+      return new RemoteError('wxchat-collector/wechat-running', 'Quit WeChat completely before collecting keys.', {})
+    case EXIT_NO_KEYS:
+      return new RemoteError('wxchat-collector/keys-missing', 'No database key is available for the message stores.', {})
+    case EXIT_WXKIT:
+      return new RemoteError('wxchat-collector/unavailable', detail, {})
+    case EXIT_FAILED:
+      return new RemoteError('wxchat-collector/failed', detail, {})
+    default:
+      return new RemoteError('wxchat-collector/failed', detail, {})
+  }
+}
+
+function text(frame: Frame, key: string): string {
+  const value = frame[key]
+  return typeof value === 'string' ? value : ''
+}
+
+/** Owns the runtime path, environment and single-flight execution of the Python collector. */
+export class PythonRuntime {
+  private current: AbortController | null = null
+
+  /** Resolved deployment configuration of this runtime. */
+  readonly config: Config
+  private readonly defaultScript: string
+
+  constructor(private readonly subprocess: SubprocessRuntime, config: Config, defaultScript: string) {
+    this.config = config
+    this.defaultScript = defaultScript
+  }
+
+  /**
+   * Script path in force.
+   * @returns The configured replacement or the packaged runtime.
+   */
+  get script(): string {
+    return this.config.runtimeScript ?? this.defaultScript
+  }
+
+  /**
+   * Whether a key acquisition or collection run is active.
+   * @returns True while a runtime child is active.
+   */
+  get busy(): boolean {
+    return this.current !== null
+  }
+
+  /**
+   * Abort the active run; the subprocess seam escalates termination.
+   * @returns Nothing.
+   */
+  dispose(): void {
+    this.current?.abort()
+  }
+
+  private async argv(args: readonly string[]): Promise<readonly string[]> {
+    const python = await this.subprocess.resolveExecutable(this.config.pythonBin)
+    return [python, this.script, ...args]
+  }
+
+  private environment(): NodeJS.ProcessEnv {
+    return {
+      PYTHONUNBUFFERED: '1',
+      PYTHONDONTWRITEBYTECODE: '1',
+      WX_EXPORT_HOME: this.config.workDir,
+      ...(this.config.wxkitBin === undefined ? {} : { WXKIT_BIN: this.config.wxkitBin }),
+    }
+  }
+
+  /**
+   * Spawn one runtime run and collect its frames.
+   * @param args - Runtime arguments after the script path.
+   * @param signal - Caller cancellation; combined with the owned deadline.
+   * @param timeoutMs - Deadline for this run.
+   * @param onEvent - Receives each progress frame as it arrives.
+   * @returns The final frame, every progress frame and the stderr tail.
+   */
+  async run(args: readonly string[], signal: AbortSignal, timeoutMs: number, onEvent: (frame: Frame) => Promise<void>): Promise<RunResult> {
+    const deadline = AbortSignal.timeout(timeoutMs)
+    const combined = AbortSignal.any([signal, deadline])
+    const argv = await this.argv(args)
+    let handle: SubprocessHandle
+    try {
+      handle = this.subprocess.spawn({
+        argv, cwd: this.config.workDir, graceMs: this.config.graceMs, signal: combined, env: this.environment(),
+        stdio: { stdin: 'ignore', stdout: 'pipe', stderr: { maxBytes: this.config.maxLogBytes } },
+      })
+    } catch (error) {
+      if (error instanceof SubprocessExecutableNotFoundError) {
+        throw new RemoteError('wxchat-collector/unavailable', `Python ${this.config.pythonBin} is not installed.`, {})
+      }
+      throw error
+    }
+    const events: Frame[] = []
+    const failures: Error[] = []
+    let final: Frame = {}
+    const stderr: string[] = []
+    handle.stderr?.on('data', (chunk: Buffer) => { stderr.push(chunk.toString('utf8')) })
+    const stdout = handle.stdout
+    if (!stdout) throw new RemoteError('wxchat-collector/failed', 'The runtime exposed no standard output.', {})
+    const lines = createInterface({ input: stdout, crlfDelay: Infinity })
+    let queue: Promise<void> = Promise.resolve()
+    lines.on('line', (line) => {
+      // 串行传递帧：调用方可以在回调里完成入库后再接收下一帧
+      queue = queue.then(async () => {
+        if (!line.trim()) return
+        try {
+          const frame = JSON.parse(line) as Frame
+          if (frame.type === 'done' || frame.type === 'status' || frame.type === 'conversations') final = frame
+          else if (frame.type !== 'error') events.push(frame)
+          if (frame.type !== 'error') await onEvent(frame)   // error 帧以 RemoteError 形式抛出，不进入事件流
+        } catch (error) {
+          stderr.push(`${line}\n`)
+          const normalized = error instanceof Error ? error : /* plain-error: wrapped in a RemoteError below */ new Error(String(error))
+          failures.push(normalized)
+        }
+      })
+    })
+    const outcome = await handle.done
+    await queue
+    const failure = failures.at(0)
+    if (failure) throw new RemoteError('wxchat-collector/failed', failure.message, {}, { cause: failure })
+    if (combined.aborted) combined.throwIfAborted()
+    if (final.type === 'error') throw remoteFailure(Number(final.code), text(final, 'message'), stderr.join(''))
+    if (outcome.exitCode !== 0) throw remoteFailure(outcome.exitCode, undefined, stderr.join(''))
+    return { final, events, stderr: stderr.join('') }
+  }
+
+  private async exclusive<T>(signal: AbortSignal, run: (owned: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.current) throw new RemoteError('wxchat-collector/busy', 'A collection or key acquisition is already running.', {})
+    const owned = new AbortController()
+    this.current = owned
+    try {
+      return await run(AbortSignal.any([signal, owned.signal]))
+    } finally {
+      this.current = null
+    }
+  }
+
+  /**
+   * Environment facts; short deadline because nothing is decrypted or dumped.
+   * @param signal - Caller cancellation.
+   * @returns The runtime's status frame.
+   */
+  async status(signal: AbortSignal): Promise<CollectorStatus> {
+    const { final } = await this.run(['status'], signal, this.config.statusTimeoutMs, async () => {})
+    if (final.type !== 'status') throw new RemoteError('wxchat-collector/failed', 'Unexpected runtime answer.', {})
+    return parseStatus(final)
+  }
+
+  /**
+   * Local conversations of one account; decrypts the mirror on first use.
+   * @param accountId - Local account directory name.
+   * @param signal - Caller cancellation.
+   * @returns Threads ordered by latest activity.
+   */
+  async list(accountId: string, signal: AbortSignal): Promise<LocalConversation[]> {
+    const { final } = await this.run(['list', '--account', accountId], signal, Math.max(this.config.statusTimeoutMs, 300_000), async () => {})
+    if (final.type !== 'conversations') throw new RemoteError('wxchat-collector/failed', 'Unexpected runtime answer.', {})
+    return parseConversations(final)
+  }
+
+  /**
+   * Launch WeChat, dump memory and derive keys; one child at a time.
+   * @param signal - Caller cancellation.
+   * @param onEvent - Receives each progress frame in arrival order.
+   * @returns Nothing; a classified failure rejects the promise.
+   */
+  acquireKeys(signal: AbortSignal, onEvent: (event: RuntimeEvent) => Promise<void>): Promise<void> {
+    return this.exclusive(signal, async (owned) => {
+      await this.run(['keys', '--progress'], owned, this.config.collectTimeoutMs, decoded(onEvent))
+    })
+  }
+
+  /**
+   * Export the selected threads into shards under `outDir`; one child at a time.
+   * @param accountId - Local account directory name.
+   * @param conversations - Thread usernames; empty selects all.
+   * @param outDir - Directory receiving one shard per exported thread.
+   * @param signal - Caller cancellation.
+   * @param onEvent - Receives each frame in arrival order, awaited before the next.
+   * @returns Nothing; a classified failure rejects the promise.
+   */
+  collect(accountId: string, conversations: readonly string[], outDir: string, signal: AbortSignal,
+    onEvent: (event: RuntimeEvent) => Promise<void>): Promise<void> {
+    return this.exclusive(signal, async (owned) => {
+      const args = ['collect', '--account', accountId, '--out', outDir, '--progress']
+      if (conversations.length) args.push('--conversations', conversations.join(','))
+      await this.run(args, owned, this.config.collectTimeoutMs, decoded(onEvent))
+    })
+  }
+}

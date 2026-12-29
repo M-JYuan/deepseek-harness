@@ -2,12 +2,13 @@
 import { useSyncExternalStore } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '../src/client/index.ts'
 import { zh } from '../src/client/locales.ts'
 import { WxchatBrandMark, WxchatBrandName } from '../src/client/Brand.tsx'
 import { WorkbenchController } from '../src/client/store.ts'
-import type { Conversation, Digest, Message, Overview, WorkbenchState, WxchatRemote } from '../src/client/types.ts'
+import type { Conversation, Digest, Message, Overview, WxchatCollectorRemote, WorkbenchState, WxchatRemote } from '../src/client/types.ts'
 import { WorkbenchPage } from '../src/client/WorkbenchPage.tsx'
 
 const t: TranslateNS<'wxchat.workbench'> = (key, vars) => {
@@ -86,8 +87,15 @@ function makeHarness(overrides?: { overview?: Partial<Overview>; conversations?:
     media: vi.fn(async () => ({ ok: true as const, value: new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]) })),
     transcribe: vi.fn(async () => ({ ok: true as const, value: '语音转写文本' })),
     scheduleDigest: vi.fn(async () => ({ ok: true as const, value: 'sched-99' })),
+    analyze: vi.fn(async () => ({ ok: false as const, error: new RemoteError('gateway/internal', 'no analysis', {}) })),
   }
-  const controller = new WorkbenchController(remote)
+  const collectorRemote: WxchatCollectorRemote = {
+    status: async () => ({ ok: true, value: { python: '3.12.0', platform: 'linux', wechat: { installed: true, running: 0 }, accounts: [], keys: { databases: 0, keyed: 0, messageDatabases: 0, messageKeyed: 0, missing: [] }, wxkit: null, home: '', mirror: '' } }),
+    listLocal: async () => ({ ok: true, value: [] }),
+    acquireKeys: async function* () {},
+    collectLocal: async function* () {},
+  }
+  const controller = new WorkbenchController(remote, collectorRemote)
   const onSendDraft = vi.fn()
   const useWorkbench = <S,>(selector: (snap: WorkbenchState) => S): S =>
     useSyncExternalStore(

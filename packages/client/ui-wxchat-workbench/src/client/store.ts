@@ -4,6 +4,7 @@
  * citation pins, and reference-only draft generation.
  */
 import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
+import type { RemoteDecoded } from '@deepseek-ai/dsh-typert-protocol'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { buildReferenceDraft, digestWindow, validateScheduleInput } from './draft.ts'
 import { importJsonlFiles, validateAccountId } from './importer.ts'
@@ -11,6 +12,9 @@ import { BlobUrlRegistry, bytesToBase64, validateMediaFile } from './media.ts'
 import type {
   ActionItem,
   Attachment,
+  CollectLogLine,
+  CollectProgress,
+  CollectorEvent,
   Conversation,
   DigestPreset,
   EvidencePin,
@@ -21,6 +25,7 @@ import type {
   WorkbenchNotice,
   WorkbenchState,
   WorkbenchTab,
+  WxchatCollectorRemote,
   WxchatRemote,
 } from './types.ts'
 
@@ -45,6 +50,23 @@ const IDLE_IMPORT: ImportProgress = {
   updated: 0,
   unchanged: 0,
   rejected: 0,
+}
+
+const IDLE_COLLECT: CollectProgress = {
+  status: 'idle', phase: null, total: 0, done: 0, skipped: 0, messages: 0, added: 0, updated: 0, unchanged: 0, rejected: 0, current: '', log: [],
+}
+
+/** Locale key of one collector phase. */
+function phaseKey(phase: 'launch' | 'scan' | 'export' | 'ingest'): CollectLogLine['key'] {
+  if (phase === 'launch') return 'collect.phaseLaunch'
+  if (phase === 'scan') return 'collect.phaseScan'
+  if (phase === 'export') return 'collect.phaseExport'
+  return 'collect.phaseIngest'
+}
+
+/** Keep the newest `limit` log lines. */
+function appendLog(log: readonly CollectLogLine[], line: CollectLogLine, limit = 30): readonly CollectLogLine[] {
+  return [...log, line].slice(-limit)
 }
 
 function initialState(): WorkbenchState {
@@ -83,6 +105,17 @@ function initialState(): WorkbenchState {
     previews: {},
     scheduleBusy: false,
     lastScheduleId: null,
+    collectorStatus: 'idle',
+    collector: null,
+    localStatus: 'idle',
+    localAccount: null,
+    localConversations: [],
+    localQuery: '',
+    localSelected: [],
+    collectProgress: IDLE_COLLECT,
+    analysisConvUid: null,
+    analysisStatus: 'idle',
+    analysis: null,
     notice: null,
   }
 }
@@ -138,10 +171,14 @@ export class WorkbenchController {
   private searchReq = 0
   private contextReq = 0
   private digestReq = 0
+  private collectorReq = 0
+  private localReq = 0
+  private analysisReq = 0
+  private collectAbort: AbortController | null = null
   private loadedMessagesConvUid: string | null = null
   private disposed = false
 
-  constructor(private readonly remote: WxchatRemote) {
+  constructor(private readonly remote: WxchatRemote, private readonly collector: WxchatCollectorRemote) {
     this.store = createSnapshotStore(initialState())
   }
 
@@ -891,7 +928,181 @@ export class WorkbenchController {
   }
 
   /** Abort pending imports, revoke all Blob URLs, and mark the controller disposed. */
+  /** Load collector environment facts: runtime, WeChat state, key coverage and wxkit. */
+  async loadCollectorStatus(): Promise<void> {
+    const req = ++this.collectorReq
+    this.patch({ collectorStatus: 'loading', collectorError: undefined })
+    const result = await settle(() => this.collector.status())
+    if (this.disposed || req !== this.collectorReq) return
+    if (result === undefined || !result.ok) {
+      this.patch({ collectorStatus: 'error', collectorError: errorText(result, 'Collector unavailable') })
+      return
+    }
+    this.patch({ collectorStatus: 'ready', collector: result.value, collectorError: undefined,
+      localAccount: this.state.localAccount ?? result.value.accounts[0]?.wxid ?? null })
+  }
+
+  /**
+   * List exportable local threads of one local account.
+   * @param accountId - Local account directory name; defaults to the active local account.
+   */
+  async loadLocalConversations(accountId: string = this.state.localAccount ?? ''): Promise<void> {
+    if (!accountId) return
+    const req = ++this.localReq
+    this.patch({ localStatus: 'loading', localAccount: accountId, localError: undefined })
+    const result = await settle(() => this.collector.listLocal(accountId))
+    if (this.disposed || req !== this.localReq) return
+    if (result === undefined || !result.ok) {
+      this.patch({ localStatus: 'error', localError: errorText(result, 'Local conversations unavailable') })
+      return
+    }
+    const selected = new Set(this.state.localSelected)
+    this.patch({ localStatus: 'ready', localConversations: result.value, localSelected: result.value.filter(conv => selected.has(conv.user)).map(conv => conv.user) })
+  }
+
+  /**
+   * Filter the local thread list by literal text.
+   * @param query - Literal text matched against names and usernames.
+   */
+  setLocalQuery(query: string): void {
+    this.patch({ localQuery: query })
+  }
+
+  /**
+   * Toggle one local thread's selection for the next collection.
+   * @param user - Thread username.
+   */
+  toggleLocal(user: string): void {
+    const selected = new Set(this.state.localSelected)
+    if (selected.has(user)) selected.delete(user)
+    else selected.add(user)
+    this.patch({ localSelected: [...selected] })
+  }
+
+  /**
+   * Select or clear every local thread at once.
+   * @param users - Thread usernames to select.
+   */
+  setLocalSelected(users: readonly string[]): void {
+    this.patch({ localSelected: [...users] })
+  }
+
+  private collectRunning(progress: CollectProgress): boolean {
+    return progress.status === 'running'
+  }
+
+  private applyCollectFrame(frame: RemoteDecoded<CollectorEvent>): void {
+    const p = this.state.collectProgress
+    if (frame.type === 'phase') {
+      const key = phaseKey(frame.phase)
+      this.patch({ collectProgress: { ...p, phase: frame.phase, total: frame.total ?? p.total, log: appendLog(p.log, { key }) } })
+      return
+    }
+    if (frame.type === 'conversation') {
+      const name = frame.name || frame.user
+      this.patch({ collectProgress: { ...p, phase: 'ingest', done: p.done + 1, messages: p.messages + frame.rows, added: p.added + frame.added,
+        updated: p.updated + frame.updated, unchanged: p.unchanged + frame.unchanged, rejected: p.rejected + frame.rejected,
+        current: name, log: appendLog(p.log, { key: 'collect.logIngested', vars: { name, rows: frame.rows, added: frame.added } }) } })
+      return
+    }
+    if (frame.type === 'skipped') {
+      const name = frame.name || frame.user
+      this.patch({ collectProgress: { ...p, skipped: p.skipped + 1, current: name,
+        log: appendLog(p.log, { key: 'collect.logSkipped', vars: { name, reason: frame.reason } }) } })
+      return
+    }
+    this.patch({ collectProgress: { ...p, status: 'done', phase: null } })
+  }
+
+  /**
+   * Run one collector stream to completion, cancellation or failure.
+   * @param start - Opens the stream with the owned abort signal.
+   * @returns The final progress snapshot.
+   */
+  private async runCollect(start: (signal: AbortSignal) => AsyncIterable<RemoteDecoded<CollectorEvent>>): Promise<CollectProgress> {
+    this.collectAbort?.abort()
+    const controller = new AbortController()
+    this.collectAbort = controller
+    this.patch({ collectProgress: { ...IDLE_COLLECT, status: 'running' } })
+    let final = this.state.collectProgress
+    try {
+      for await (const frame of start(controller.signal)) {
+        if (this.disposed || this.collectAbort !== controller) return this.state.collectProgress
+        this.applyCollectFrame(frame)
+        final = this.state.collectProgress
+      }
+      if (final.status === 'running') this.patch({ collectProgress: { ...final, status: 'done', phase: null } })
+    } catch (error) {
+      if (!this.disposed && this.collectAbort === controller) {
+        const code = (error as { code?: string }).code
+        const message = error instanceof Error ? error.message : String(error)
+        this.patch({ collectProgress: { ...this.state.collectProgress, status: controller.signal.aborted ? 'cancelled' : 'error', phase: null,
+          error: code ?? message } })
+      }
+    } finally {
+      if (this.collectAbort === controller) this.collectAbort = null
+    }
+    final = this.state.collectProgress
+    if (final.status === 'done') await this.refreshAll()
+    return final
+  }
+
+  /**
+   * Launch WeChat through the runtime to derive database keys; WeChat must be closed.
+   * @returns The final progress snapshot.
+   */
+  acquireKeys(): Promise<CollectProgress> {
+    return this.runCollect(signal => this.collector.acquireKeys(signal))
+  }
+
+  /**
+   * Export and ingest the selected local threads; an empty list selects all.
+   * @param accountId - Local account directory name.
+   * @param users - Thread usernames.
+   * @returns The final progress snapshot.
+   */
+  collectLocal(accountId: string, users: readonly string[]): Promise<CollectProgress> {
+    return this.runCollect(signal => this.collector.collectLocal({ accountId, conversations: users }, signal))
+  }
+
+  /** Abort the active key acquisition or collection. */
+  cancelCollect(): void {
+    this.collectAbort?.abort()
+  }
+
+  /** Reset the progress card after a finished run. */
+  dismissCollect(): void {
+    if (this.collectRunning(this.state.collectProgress)) return
+    this.patch({ collectProgress: IDLE_COLLECT })
+  }
+
+  /**
+   * Aggregate one imported thread without calling a model; `null` closes the panel.
+   * @param convUid - Opaque thread reference.
+   */
+  async analyze(convUid: string | null): Promise<void> {
+    if (convUid === null) {
+      this.analysisReq++
+      this.patch({ analysisConvUid: null, analysisStatus: 'idle', analysis: null, analysisError: undefined })
+      return
+    }
+    const req = ++this.analysisReq
+    this.patch({ analysisConvUid: convUid, analysisStatus: 'loading', analysisError: undefined })
+    const result = await settle(() => this.remote.analyze({ convUid }))
+    if (this.disposed || req !== this.analysisReq) return
+    if (result === undefined || !result.ok) {
+      this.patch({ analysisStatus: 'error', analysisError: errorText(result, 'Analysis unavailable') })
+      return
+    }
+    this.patch({ analysisStatus: 'ready', analysis: result.value, analysisError: undefined })
+  }
+
+  /**
+   * Release the store, abort running work and revoke blob URLs.
+   * @returns Nothing.
+   */
   dispose(): void {
+    this.collectAbort?.abort()
     this.disposed = true
     this.importAbort?.abort()
     this.importAbort = null

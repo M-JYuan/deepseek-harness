@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/wxchat/collector/README.md
+/:
+  en: 683c45f4db9802fe
+  zh: c66cb3c5482b1abf
+/deepseek-ai-dsh-wxchat-collector:
+  en: 6e232c2f0ed8d369
+  zh: 3d76f22dc90ec35d
+/deepseek-ai-dsh-wxchat-collector/summary:
+  en: 24c9e612e37c0998
+  zh: 4793874a6400ea94
+/deepseek-ai-dsh-wxchat-collector/table-of-contents:
+  en: d582e4c4f762d514
+  zh: 5d40b8e7a1ae8966
+/deepseek-ai-dsh-wxchat-collector/configuration:
+  en: 6ce7fa5dfdf8572d
+  zh: c66fb8046fe7fb8a
+/deepseek-ai-dsh-wxchat-collector/remote-methods:
+  en: 0f70d02ad04de1b1
+  zh: 3bf4b0cd33aaecea
+/deepseek-ai-dsh-wxchat-collector/runtime-protocol:
+  en: 780b482c2120c6b0
+  zh: 5d7848d219337acf
+/deepseek-ai-dsh-wxchat-collector/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-wxchat-collector/model-experience/local-collection:
+  en: 69d660bfbbd7ee6b
+  zh: 2484297d82ac8de5
+/deepseek-ai-dsh-wxchat-collector/model-experience/local-collection/what-the-model-sees:
+  en: 9aa7653c7df588e2
+  zh: bd4cd99ddcf4ee23
+/deepseek-ai-dsh-wxchat-collector/model-experience/local-collection/token-effect:
+  en: b4de7a7d1902a50c
+  zh: e2f741e55c8ec4fe
+/deepseek-ai-dsh-wxchat-collector/model-experience/local-collection/kv-cache-effect:
+  en: 3f0baae3e34b4994
+  zh: c74f4868705ee2ff
+/deepseek-ai-dsh-wxchat-collector/known-limitations-and-deferred-work:
+  en: 8d3d4ca29eb16300
+  zh: 6ba30f158fb45f5c
+/deepseek-ai-dsh-wxchat-collector/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: cdd2a143b725accd

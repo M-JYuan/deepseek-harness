@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/wxchat/README.md
+/:
+  en: 4c0a09127adaa267
+  zh: d9e7b764748f7830
+/wechat-ai-workbench:
+  en: 622fde569ad83b90
+  zh: 3e497615d5da4ef3
+/wechat-ai-workbench/summary:
+  en: 79203f0d025150ee
+  zh: 3929a77b04a3f039
+/wechat-ai-workbench/table-of-contents:
+  en: d24fdddedb890177
+  zh: 535872e770e01110
+/wechat-ai-workbench/usage:
+  en: b28a43e6d1527259
+  zh: d57b311fab5a57f5
+/wechat-ai-workbench/usage/collect-local-wechat-automatically-recommended:
+  en: 722f9543f321adae
+  zh: 7b04ca246718d9b4
+/wechat-ai-workbench/usage/import-jsonl-by-hand:
+  en: b23c5ff7a81f6f7c
+  zh: ff10105f25987c62
+/wechat-ai-workbench/usage/produce-jsonl-with-an-external-tool:
+  en: c274dd465dc7466b
+  zh: 8ff5e1e365341b12
+/wechat-ai-workbench/data-boundary:
+  en: 406603ac64d24ae9
+  zh: ceace8d7af962e1f
+/wechat-ai-workbench/components:
+  en: 76f9b7a646e8d2be
+  zh: 0d8d961155dea132
+/wechat-ai-workbench/dev-note:
+  en: 5de1d6304e00c58f
+  zh: 47ebf9b358918a83

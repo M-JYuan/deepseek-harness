@@ -11,7 +11,10 @@ import type { HostObservable, InjectFace, PropsLocale } from '@deepseek-ai/dsh-c
 import { WxchatBrandMark } from './Brand.tsx'
 import { dateInputToUnix, DEFAULT_FALLBACK_TIME_ZONE, formatUnixSeconds, splitHighlightSegments } from './draft.ts'
 import { SAMPLE_JSONL } from './importer.ts'
+import { CollectPanel, collectErrorKey } from './CollectPanel.tsx'
+import { ConversationAnalysis } from './ConversationAnalysis.tsx'
 import { ImportPanel } from './ImportPanel.tsx'
+import { kindLabelKey } from './labels.ts'
 import { InspectorPanel } from './InspectorPanel.tsx'
 import type { WorkbenchController } from './store.ts'
 import type { ActionItem, DigestPreset, Message, Source, WorkbenchState, WorkbenchTab } from './types.ts'
@@ -47,13 +50,6 @@ function defaultTimeZone(): string {
   } catch {
     return DEFAULT_FALLBACK_TIME_ZONE
   }
-}
-
-function kindLabelKey(kind: ActionItem['kind']): 'digest.kindMention' | 'digest.kindTodo' | 'digest.kindQuestion' | 'digest.kindUnreplied' {
-  if (kind === 'mention') return 'digest.kindMention'
-  if (kind === 'todo') return 'digest.kindTodo'
-  if (kind === 'question') return 'digest.kindQuestion'
-  return 'digest.kindUnreplied'
 }
 
 /** Render the branded WeChat & WeCom AI Workbench main panel. */
@@ -111,6 +107,53 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
     if (state.selectedConvUid !== null) void controller.loadMessages(state.selectedConvUid, true)
   }, [controller, state.selectedConvUid])
   const handleGenerateDigest = useCallback((): void => { void controller.generateDigest() }, [controller])
+  const handleAcquireKeys = useCallback(async (): Promise<void> => {
+    const final = await controller.acquireKeys()
+    await controller.loadCollectorStatus()
+    if (final.status === 'done') showNotice('success', t('collect.keysReady'))
+    else if (final.status === 'error') {
+      const { key, vars } = collectErrorKey(final.error, final.error ?? t('error.unknown'))
+      showNotice('error', t(key, vars))
+    }
+  }, [controller, showNotice, t])
+
+  const handleCollect = useCallback(async (users: readonly string[]): Promise<void> => {
+    const accountId = state.localAccount
+    if (accountId === null || accountId === '') return
+    const final = await controller.collectLocal(accountId, users)
+    if (final.status === 'done') showNotice('success', t('collect.noticeDone', { messages: final.messages }))
+    else if (final.status === 'error') {
+      const { key, vars } = collectErrorKey(final.error, final.error ?? t('error.unknown'))
+      showNotice('error', t(key, vars))
+    }
+  }, [controller, showNotice, state.localAccount, t])
+
+  const handleToggleAnalysis = useCallback((): void => {
+    void controller.analyze(state.analysisConvUid === state.selectedConvUid ? null : state.selectedConvUid)
+  }, [controller, state.analysisConvUid, state.selectedConvUid])
+  const handleCloseAnalysis = useCallback((): void => { void controller.analyze(null) }, [controller])
+  const handleAskAi = useCallback((prompt: string): void => { onSendDraft(prompt, 'replace') }, [onSendDraft])
+  const handleRefreshCollector = useCallback((): void => { void controller.loadCollectorStatus() }, [controller])
+  const handleLoadLocal = useCallback((accountId: string): void => { void controller.loadLocalConversations(accountId) }, [controller])
+  const handleLocalQuery = useCallback((query: string): void => { controller.setLocalQuery(query) }, [controller])
+  const handleToggleLocal = useCallback((user: string): void => { controller.toggleLocal(user) }, [controller])
+  const handleSelectLocal = useCallback((users: readonly string[]): void => { controller.setLocalSelected(users) }, [controller])
+  const handleAcquireKeysClick = useCallback((): void => { void handleAcquireKeys() }, [handleAcquireKeys])
+  const handleCollectClick = useCallback((users: readonly string[]): void => { void handleCollect(users) }, [handleCollect])
+  const handleCancelCollect = useCallback((): void => { controller.cancelCollect() }, [controller])
+  const handleDismissCollect = useCallback((): void => { controller.dismissCollect() }, [controller])
+
+  useEffect(() => {
+    if (state.activeTab === 'collect' && state.collectorStatus === 'idle') void controller.loadCollectorStatus()
+  }, [controller, state.activeTab, state.collectorStatus])
+
+  useEffect(() => {
+    const keysReady = state.collector !== null && state.collector.keys.messageKeyed > 0
+    if (state.activeTab === 'collect' && keysReady && state.localStatus === 'idle' && state.localAccount !== null) {
+      void controller.loadLocalConversations(state.localAccount)
+    }
+  }, [controller, state.activeTab, state.collector, state.localStatus, state.localAccount])
+
   const handleStartImport = useCallback(async (source: Source, accountId: string, files: readonly File[]): Promise<void> => {
     await controller.runImport(source, accountId, files)
   }, [controller])
@@ -263,6 +306,7 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
     { id: 'conversations', label: t('tab.conversations') },
     { id: 'search', label: t('tab.search') },
     { id: 'digest', label: t('tab.digest') },
+    { id: 'collect', label: t('tab.collect') },
     { id: 'import', label: t('tab.import') },
   ]
 
@@ -376,7 +420,7 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
         </div>
       </div>
 
-      {state.activeTab !== 'import' && (
+      {state.activeTab !== 'import' && state.activeTab !== 'collect' && (
         <div className={css.filterBar}>
           <select
             className={css.selectControl}
@@ -523,10 +567,28 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
               </section>
 
               <section className={css.messageColumn} aria-label={t('messages.heading')}>
-                <div className={css.paneHeader}>
+                <div className={clsx(css.paneHeader, css.analysisBar)}>
                   <h2 className={css.paneTitle}>{t('messages.heading')}</h2>
-                  <span className={css.paneHint}>{t('messages.orderHint')}</span>
+                  <div className={css.rowActions}>
+                    <span className={css.paneHint}>{t('messages.orderHint')}</span>
+                    {state.selectedConvUid !== null && (
+                      <Button variant="outline" size="sm" onClick={handleToggleAnalysis}>
+                        {state.analysisConvUid === state.selectedConvUid ? t('analysis.close') : t('analysis.open')}
+                      </Button>
+                    )}
+                  </div>
                 </div>
+                {state.analysisConvUid !== null && state.analysisConvUid === state.selectedConvUid && (
+                  <ConversationAnalysis
+                    analysis={state.analysis}
+                    status={state.analysisStatus}
+                    error={state.analysisError}
+                    aiEnabled={aiEnabled}
+                    t={t}
+                    onClose={handleCloseAnalysis}
+                    onAskAi={handleAskAi}
+                  />
+                )}
                 <div className={css.scrollArea}>
                   {state.selectedConvUid === null && state.messagesStatus !== 'loading' && (
                     <div className={css.stateBox}>
@@ -765,6 +827,32 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
                 </>
               )}
             </div>
+          )}
+
+          {state.activeTab === 'collect' && (
+            <CollectPanel
+              collectorStatus={state.collectorStatus}
+              collector={state.collector}
+              collectorError={state.collectorError}
+              localStatus={state.localStatus}
+              localAccount={state.localAccount}
+              localConversations={state.localConversations}
+              localError={state.localError}
+              localQuery={state.localQuery}
+              localSelected={state.localSelected}
+              progress={state.collectProgress}
+              t={t}
+              onRefreshStatus={handleRefreshCollector}
+              onLoadLocal={handleLoadLocal}
+              onLocalQuery={handleLocalQuery}
+              onToggleLocal={handleToggleLocal}
+              onSelectAll={handleSelectLocal}
+              onAcquireKeys={handleAcquireKeysClick}
+              onCollect={handleCollectClick}
+              onCancel={handleCancelCollect}
+              onDismiss={handleDismissCollect}
+              onNotify={showNotice}
+            />
           )}
 
           {state.activeTab === 'import' && (

@@ -10,7 +10,10 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-interface Config { dataRoot: string }
+interface Config {
+  /** Directory holding the archive's `hub.sqlite`. */
+  dataRoot: string
+}
 
 /** A single archive connection. Model access must be re-enabled after a host restart. */
 export default class WxchatHub extends Service {

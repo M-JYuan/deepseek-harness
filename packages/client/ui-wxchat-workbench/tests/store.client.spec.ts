@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
+import type {} from '@deepseek-ai/dsh-wxchat-collector/types'
 import { buildReferenceDraft, isDeepLinkedSessionUrl, splitHighlightSegments, WXCHAT_TOOL_NAMES } from '../src/client/draft.ts'
 import { WorkbenchController } from '../src/client/store.ts'
-import type { Conversation, Digest, Message, Overview, WxchatRemote } from '../src/client/types.ts'
+import type { Conversation, Digest, Message, Overview, WxchatCollectorRemote, WxchatRemote } from '../src/client/types.ts'
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
 const WAV_BYTES = new Uint8Array([
@@ -71,6 +72,37 @@ function fakeRemote(): { [K in keyof WxchatRemote]: ReturnType<typeof vi.fn<Wxch
     media: vi.fn(async () => ({ ok: true as const, value: WAV_BYTES })),
     transcribe: vi.fn(async () => ({ ok: true as const, value: '合成语音转写结果' })),
     scheduleDigest: vi.fn(async () => ({ ok: true as const, value: 'sched-001' })),
+    analyze: vi.fn(async () => ({ ok: true as const, value: analysis })),
+  }
+}
+
+const analysis = {
+  conversation: makeConv({ uid: 'conv-analysis', name: '分析群', messageCount: 2 }),
+  messages: 2, firstAt: 1735689600, lastAt: 1735689900,
+  participants: [{ senderName: '甲', isSelf: false, messages: 1 }, { senderName: '我', isSelf: true, messages: 1 }],
+  types: [{ type: 'text', count: 2 }], days: [{ day: '2025-01-01', count: 2 }], hours: new Array<number>(24).fill(0),
+  items: [{ kind: 'todo' as const, message: makeMsg({ uid: 'msg-uid-2' }) }],
+}
+
+function fakeCollector(overrides: Partial<WxchatCollectorRemote> = {}): WxchatCollectorRemote {
+  return {
+    status: vi.fn(async () => ({ ok: true as const, value: { python: '3.12.0', platform: 'linux', wechat: { installed: true, running: 1 }, accounts: [{ wxid: 'wxid_local', dataDir: '/x' }],
+      keys: { databases: 3, keyed: 2, messageDatabases: 1, messageKeyed: 1, missing: ['migrate/x.db'] }, wxkit: { path: '/usr/bin/wxkit', version: 'wxkit 0.10.1' }, home: '/h', mirror: '/m' } })),
+    listLocal: vi.fn(async () => ({ ok: true as const, value: [
+      { user: 'group@chatroom', name: '项目组', rows: 600, lastTime: 1750000000, kind: 'group' as const, hidden: false },
+      { user: 'peer', name: '', rows: 3, lastTime: 1750000100, kind: 'chat' as const, hidden: true },
+    ] })),
+    acquireKeys: vi.fn(async function* () {
+      yield { type: 'phase' as const, phase: 'launch' as const }
+      yield { type: 'done' as const, conversations: 0, skipped: 0, messages: 0 }
+    }),
+    collectLocal: vi.fn(async function* () {
+      yield { type: 'phase' as const, phase: 'export' as const, total: 2 }
+      yield { type: 'conversation' as const, user: 'group@chatroom', name: '项目组', rows: 600, added: 590, updated: 0, unchanged: 10, rejected: 0 }
+      yield { type: 'skipped' as const, user: 'peer', name: 'peer', reason: '没有消息表（系统占位会话）' }
+      yield { type: 'done' as const, conversations: 1, skipped: 1, messages: 600 }
+    }),
+    ...overrides,
   }
 }
 
@@ -130,7 +162,7 @@ describe('workbench helpers and controller', () => {
 
   it('loads overview, conversations, newest-first messages, chronological context, search, digest, and AI consent', async () => {
     const remote = fakeRemote()
-    const ctrl = new WorkbenchController(remote)
+    const ctrl = new WorkbenchController(remote, fakeCollector())
     try {
       await ctrl.refreshAll()
       expect(ctrl.store.getSnapshot().overview?.messages).toBe(2)
@@ -166,7 +198,7 @@ describe('workbench helpers and controller', () => {
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: revokeUrl }))
 
     const remote = fakeRemote()
-    const ctrl = new WorkbenchController(remote)
+    const ctrl = new WorkbenchController(remote, fakeCollector())
     try {
       await ctrl.refreshAll()
       const oversized = new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'huge.png', { type: 'image/png' })
@@ -228,7 +260,7 @@ describe('workbench helpers and controller', () => {
       .mockResolvedValueOnce({ ok: true, value: secondPage })
       .mockResolvedValueOnce({ ok: true, value: firstPage })
       .mockResolvedValueOnce({ ok: true, value: [makeConv({ uid: 'c-0', name: '会话 0' })] })
-    const ctrl = new WorkbenchController(remote)
+    const ctrl = new WorkbenchController(remote, fakeCollector())
     try {
       await ctrl.loadConversations()
       expect(remote.listConversations).toHaveBeenLastCalledWith({ offset: 0, limit: 50 })
@@ -282,7 +314,7 @@ describe('workbench helpers and controller', () => {
     remote.getMessages
       .mockResolvedValueOnce({ ok: true, value: [first, second] })
       .mockResolvedValueOnce({ ok: true, value: [second, makeMsg({ uid: 'm-3', text: 'third' })] })
-    const ctrl = new WorkbenchController(remote)
+    const ctrl = new WorkbenchController(remote, fakeCollector())
     try {
       await ctrl.loadMessages('conv-uid-1', false)
       await ctrl.loadMessages('conv-uid-1', true)
@@ -321,7 +353,7 @@ describe('workbench helpers and controller', () => {
       value: uid === 'des-1' ? [designMsg1, designMsg2] : [familyMsg],
     }))
 
-    const ctrl = new WorkbenchController(remote)
+    const ctrl = new WorkbenchController(remote, fakeCollector())
     try {
       // 1) Open 家庭群, search 产品设计组, openContext, switch back to conversations
       await ctrl.loadConversations()
@@ -401,13 +433,92 @@ describe('workbench helpers and controller', () => {
     }
   })
 
+  it('loads collector status, local threads and keeps the selection across reloads', async () => {
+    const remote = fakeRemote()
+    const collector = fakeCollector()
+    const ctrl = new WorkbenchController(remote, collector)
+    try {
+      await ctrl.loadCollectorStatus()
+      expect(ctrl.store.getSnapshot()).toMatchObject({ collectorStatus: 'ready', localAccount: 'wxid_local', collector: { wechat: { running: 1 } } })
+      await ctrl.loadLocalConversations()
+      expect(collector.listLocal).toHaveBeenCalledWith('wxid_local')
+      expect(ctrl.store.getSnapshot().localStatus).toBe('ready')
+      expect(ctrl.store.getSnapshot().localConversations[0]).toMatchObject({ user: 'group@chatroom', rows: 600 })
+      ctrl.toggleLocal('group@chatroom')
+      ctrl.setLocalSelected(['group@chatroom', 'peer'])
+      ctrl.setLocalQuery('项目')
+      expect(ctrl.store.getSnapshot().localQuery).toBe('项目')
+      await ctrl.loadLocalConversations()
+      expect(ctrl.store.getSnapshot().localSelected).toEqual(['group@chatroom', 'peer'])
+    } finally { ctrl.dispose() }
+  })
+
+  it('streams collection frames into progress and refreshes the archive afterwards', async () => {
+    const remote = fakeRemote()
+    const collector = fakeCollector()
+    const ctrl = new WorkbenchController(remote, collector)
+    try {
+      const final = await ctrl.collectLocal('wxid_local', ['group@chatroom'])
+      expect(collector.collectLocal).toHaveBeenCalledWith({ accountId: 'wxid_local', conversations: ['group@chatroom'] }, expect.any(AbortSignal))
+      expect(final).toMatchObject({ status: 'done', done: 1, skipped: 1, messages: 600, added: 590, unchanged: 10 })
+      expect(final.log.map(line => line.key)).toEqual(['collect.phaseExport', 'collect.logIngested', 'collect.logSkipped'])
+      expect(remote.overview).toHaveBeenCalled()
+      const keys = await ctrl.acquireKeys()
+      expect(keys.status).toBe('done')
+      expect(keys.log).toEqual([{ key: 'collect.phaseLaunch' }])
+    } finally { ctrl.dispose() }
+  })
+
+  it('reports classified collector failures and cancellation', async () => {
+    const remote = fakeRemote()
+    const failing = fakeCollector({
+      acquireKeys: async function* () {
+        yield { type: 'phase' as const, phase: 'launch' as const }
+        throw new RemoteError('wxchat-collector/wechat-running', 'Quit WeChat', {})
+      },
+    })
+    const ctrl = new WorkbenchController(remote, failing)
+    try {
+      const final = await ctrl.acquireKeys()
+      expect(final).toMatchObject({ status: 'error', error: 'wxchat-collector/wechat-running' })
+    } finally { ctrl.dispose() }
+    const slow = fakeCollector({
+      collectLocal: (_request, signal) => (async function* () {
+        yield { type: 'phase' as const, phase: 'export' as const, total: 1 }
+        await new Promise<void>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
+        })
+        yield { type: 'done' as const, conversations: 1, skipped: 0, messages: 1 }
+      })(),
+    })
+    const ctrl2 = new WorkbenchController(remote, slow)
+    const pending = ctrl2.collectLocal('wxid_local', [])
+    await new Promise(resolve => setTimeout(resolve, 0))
+    ctrl2.cancelCollect()
+    const final = await pending
+    expect(final.status).toBe('cancelled')
+    ctrl2.dispose()
+  })
+
+  it('opens, loads and closes a thread analysis', async () => {
+    const remote = fakeRemote()
+    const ctrl = new WorkbenchController(remote, fakeCollector())
+    try {
+      await ctrl.analyze('conv-analysis')
+      expect(remote.analyze).toHaveBeenCalledWith({ convUid: 'conv-analysis' })
+      expect(ctrl.store.getSnapshot()).toMatchObject({ analysisConvUid: 'conv-analysis', analysisStatus: 'ready', analysis: { messages: 2 } })
+      await ctrl.analyze(null)
+      expect(ctrl.store.getSnapshot()).toMatchObject({ analysisConvUid: null, analysisStatus: 'idle', analysis: null })
+    } finally { ctrl.dispose() }
+  })
+
   it('surfaces RPC errors cleanly', async () => {
     const remote = fakeRemote()
     remote.overview.mockResolvedValueOnce({
       ok: false,
       error: new RemoteError('gateway/internal', 'Store offline', {}),
     })
-    const ctrl = new WorkbenchController(remote)
+    const ctrl = new WorkbenchController(remote, fakeCollector())
     try {
       await ctrl.loadOverview()
       expect(ctrl.store.getSnapshot().overviewStatus).toBe('error')

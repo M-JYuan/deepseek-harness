@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/ui-wxchat-workbench/README.md
+/:
+  en: 7451698b2f40a908
+  zh: e30161474cdc92c1
+/deepseek-ai-dsh-client-ui-wxchat-workbench:
+  en: 500c84219647e1ff
+  zh: 4c80c8b26a319753
+/deepseek-ai-dsh-client-ui-wxchat-workbench/summary:
+  en: 0502c99636b44442
+  zh: d047cd9ab307a4ab
+/deepseek-ai-dsh-client-ui-wxchat-workbench/table-of-contents:
+  en: 3cd0d743c4600b70
+  zh: c6eeea365f3fa2d9
+/deepseek-ai-dsh-client-ui-wxchat-workbench/responsibilities:
+  en: d875c7b070ab1ea3
+  zh: 841454eded2cbbc2
+/deepseek-ai-dsh-client-ui-wxchat-workbench/local-collection:
+  en: d2ae312d16728224
+  zh: 1f5389cf5c964f73
+/deepseek-ai-dsh-client-ui-wxchat-workbench/thread-analysis:
+  en: 775555e0a9c027bb
+  zh: c6a9e8ae0b91ad25
+/deepseek-ai-dsh-client-ui-wxchat-workbench/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-client-ui-wxchat-workbench/model-experience/reference-only-draft:
+  en: 780e24c05ede4e2e
+  zh: e1d57d8266e93405
+/deepseek-ai-dsh-client-ui-wxchat-workbench/model-experience/reference-only-draft/what-the-model-sees:
+  en: 00d209a1b80bb565
+  zh: 93fba814b60045e0
+/deepseek-ai-dsh-client-ui-wxchat-workbench/model-experience/reference-only-draft/token-effect:
+  en: d0fbdf7405ce5f97
+  zh: af284104695112d0
+/deepseek-ai-dsh-client-ui-wxchat-workbench/model-experience/reference-only-draft/kv-cache-effect:
+  en: 6b6ceb4faef3e0d9
+  zh: 53cae247a4fa1892
+/deepseek-ai-dsh-client-ui-wxchat-workbench/known-limitations-and-deferred-work:
+  en: abe014e1af121057
+  zh: 288c0cde5bf6fb37
+/deepseek-ai-dsh-client-ui-wxchat-workbench/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: cdd2a143b725accd

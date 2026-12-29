@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
+import type { WxchatCollectorRemote } from '../src/client/types.ts'
 import { apply as hostApply } from '../src/index.ts'
 import { WXCHAT_EVIDENCE_TAB_ID, WXCHAT_EVIDENCE_TAB_KIND } from '../src/client/EvidenceTab.tsx'
 import { inject, mountWxchatWorkbench, PANEL_ID } from '../src/client/mount.ts'
 
 const contribution: TypertRemoteContribution = { package: '@deepseek-ai/dsh-wxchat-api', descriptors: [] }
+const collectorContribution: TypertRemoteContribution = { package: '@deepseek-ai/dsh-wxchat-collector', descriptors: [] }
 
 afterEach(() => {
   window.history.replaceState(null, '', '/')
@@ -29,6 +31,16 @@ async function createBench(options: { activePanelId?: string | null; mountedSess
     constructor() { super(ctx, 'remote') }
     async $mount(value: TypertRemoteContribution) {
       mountSpy(value)
+      if (value === collectorContribution) {
+        const collectorFace: WxchatCollectorRemote = {
+          status: async () => ({ ok: true, value: { python: '3.12.0', platform: 'linux', wechat: { installed: true, running: 0 }, accounts: [], keys: { databases: 0, keyed: 0, messageDatabases: 0, messageKeyed: 0, missing: [] }, wxkit: null, home: '', mirror: '' } }),
+          listLocal: async () => ({ ok: true, value: [] }),
+          acquireKeys: async function* () {},
+          collectLocal: async function* () {},
+        }
+        const withdrawCollector: () => void = ctx.provide('remote:wxchatCollector', collectorFace as never)
+        return async () => { withdrawCollector(); await unmount() }
+      }
       expect(value).toBe(contribution)
       const withdraw = ctx.provide('remote:wxchat', {
         overview: async () => ({
@@ -96,10 +108,10 @@ describe('wxchat workbench plugin mount', () => {
     expect(hostApply).not.toThrow()
   })
 
-  it('mounts Remote once, registers branding, panel, main, evidence tab, selects on fresh home, and withdraws cleanly', async () => {
+  it('mounts both Remotes once, registers branding, panel, main, evidence tab, selects on fresh home, and withdraws cleanly', async () => {
     const b = await createBench({ activePanelId: null, mountedSession: undefined })
     try {
-      const fiber = b.ctx.plugin({ inject: [...inject], apply: ctx => mountWxchatWorkbench(ctx, contribution) })
+      const fiber = b.ctx.plugin({ inject: [...inject], apply: ctx => mountWxchatWorkbench(ctx, contribution, collectorContribution) })
       await fiber
       for (const slot of SLOTS) expect(b.ctx.slots.entries(slot)).toHaveLength(1)
       expect(b.ctx.slots.entries('main')[0]?.options.key).toBe(PANEL_ID)
@@ -114,7 +126,7 @@ describe('wxchat workbench plugin mount', () => {
 
       await fiber.dispose()
       for (const slot of SLOTS) expect(b.ctx.slots.entries(slot)).toHaveLength(0)
-      expect(b.unmount).toHaveBeenCalledOnce()
+      expect(b.unmount).toHaveBeenCalledTimes(2)
     } finally {
       await b.ctx.fiber.dispose()
     }
@@ -124,7 +136,7 @@ describe('wxchat workbench plugin mount', () => {
     window.history.replaceState(null, '', '/?session=deep-123')
     const deep = await createBench({ activePanelId: null, mountedSession: undefined })
     try {
-      const dispose = await mountWxchatWorkbench(deep.ctx, contribution)
+      const dispose = await mountWxchatWorkbench(deep.ctx, contribution, collectorContribution)
       expect(deep.selectPanel).not.toHaveBeenCalled()
       await dispose()
     } finally {
@@ -134,7 +146,7 @@ describe('wxchat workbench plugin mount', () => {
     window.history.replaceState(null, '', '/')
     const active = await createBench({ activePanelId: null, mountedSession: 'sess-1' })
     try {
-      const dispose = await mountWxchatWorkbench(active.ctx, contribution)
+      const dispose = await mountWxchatWorkbench(active.ctx, contribution, collectorContribution)
       expect(active.selectPanel).not.toHaveBeenCalled()
       await dispose()
     } finally {
@@ -146,7 +158,7 @@ describe('wxchat workbench plugin mount', () => {
     vi.stubEnv('DSH_CLIENT_BUILD_PROFILE', 'official')
     const official = await createBench({ isLoopback: true })
     try {
-      const dispose = await mountWxchatWorkbench(official.ctx, contribution)
+      const dispose = await mountWxchatWorkbench(official.ctx, contribution, collectorContribution)
       expect(official.ctx.slots.entries('sidebar.brand.mark')).toHaveLength(0)
       expect(official.ctx.slots.entries('sidebar.brand.name')).toHaveLength(0)
       expect(official.ctx.slots.entries('main')).toHaveLength(1)
@@ -160,7 +172,7 @@ describe('wxchat workbench plugin mount', () => {
   it('gates activation when connection.isLoopback is false', async () => {
     const remotePeer = await createBench({ isLoopback: false })
     try {
-      const dispose = await mountWxchatWorkbench(remotePeer.ctx, contribution)
+      const dispose = await mountWxchatWorkbench(remotePeer.ctx, contribution, collectorContribution)
       expect(remotePeer.mountSpy).not.toHaveBeenCalled()
       for (const slot of SLOTS) expect(remotePeer.ctx.slots.entries(slot)).toHaveLength(0)
       await dispose()
@@ -174,8 +186,8 @@ describe('wxchat workbench plugin mount', () => {
     const b = await createBench()
     vi.spyOn(b.ctx.slots, 'inject').mockImplementationOnce(() => { throw new Error('boom') })
     try {
-      await expect(mountWxchatWorkbench(b.ctx, contribution)).rejects.toThrow('boom')
-      expect(b.unmount).toHaveBeenCalledOnce()
+      await expect(mountWxchatWorkbench(b.ctx, contribution, collectorContribution)).rejects.toThrow('boom')
+      expect(b.unmount).toHaveBeenCalledTimes(2)
     } finally {
       await b.ctx.fiber.dispose()
     }

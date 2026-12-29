@@ -439,6 +439,10 @@
         dataRoot: !!js dshHomePath('wxchat')
     - id: wxchat-api
       name: '@deepseek-ai/dsh-wxchat-api'
+    - id: wxchat-collector
+      name: '@deepseek-ai/dsh-wxchat-collector'
+      config:
+        workDir: !!js dshHomePath('wxchat/collector')
     - id: ui-wxchat-workbench
       name: '@deepseek-ai/dsh-client-ui-wxchat-workbench'
 

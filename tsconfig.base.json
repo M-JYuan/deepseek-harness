@@ -32,6 +32,8 @@
       "@deepseek-ai/dsh-wxchat-core": ["./packages/wxchat/core/src/index.ts"],
       "@deepseek-ai/dsh-wxchat-core/types": ["./packages/wxchat/core/src/types.ts"],
       "@deepseek-ai/dsh-wxchat-api": ["./packages/wxchat/api/src/index.ts"],
+      "@deepseek-ai/dsh-wxchat-collector": ["./packages/wxchat/collector/src/index.ts"],
+      "@deepseek-ai/dsh-wxchat-collector/types": ["./packages/wxchat/collector/src/types.ts"],
       "@deepseek-ai/dsh-wxchat-tools": ["./packages/wxchat/tools/src/index.ts"],
       "@deepseek-ai/dsh-client-ui-wxchat-workbench": ["./packages/client/ui-wxchat-workbench/src/index.ts"],
       "@deepseek-ai/dsh-client-ui-wxchat-workbench/client": ["./packages/client/ui-wxchat-workbench/src/client/index.ts"],

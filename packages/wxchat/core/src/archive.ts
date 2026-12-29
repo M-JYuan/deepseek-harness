@@ -3,8 +3,8 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite'
 import { readBatch, parseMessage } from './import.ts'
 import { openArchive } from './schema.ts'
 import type {
-  AccountStats, ActionItem, Attachment, Conversation, Digest, Filter, ImportBatch, ImportResult,
-  Message, Overview, Source, Upload,
+  AccountStats, ActionItem, Attachment, Conversation, ConversationAnalysis, DayStat, Digest, Filter, ImportBatch,
+  ImportResult, Message, Overview, ParticipantStat, Source, TypeStat, Upload,
 } from './types.ts'
 
 type Row = Record<string, SQLOutputValue>
@@ -213,6 +213,52 @@ export class Archive {
       if (items.length >= 24) break
     }
     return { total, conversations: this.grouped({ ...scope, limit: 12 }, [clause, args]), items }
+  }
+
+  /**
+   * Aggregate one thread without calling a model; the caller names the thread by `convUid`.
+   * @param filter - Thread reference plus optional time bounds; other filters are ignored.
+   * @returns Counts by sender, type, day and hour, the last 24 hours of candidate items, or nothing for an unknown thread.
+   */
+  analysis(filter: Filter): ConversationAnalysis | undefined {
+    if (!filter.convUid) throw new RangeError('Invalid thread')
+    const scope = { convUid: filter.convUid, offset: 0 }
+    const conversation = this.conversations({ ...scope, limit: 1 })[0]
+    if (!conversation) return undefined
+    const rows = this.db.prepare(`SELECT m.timestamp, m.isSelf, m.senderName, m.type ${joined} WHERE m.convUid=?
+      ORDER BY m.timestamp, m.id`).all(filter.convUid)
+    const senders = new Map<string, ParticipantStat>()
+    const types = new Map<string, number>()
+    const days = new Map<string, number>()
+    const hours = new Array<number>(24).fill(0)
+    let first = 0
+    let last = 0
+    const dayFormat = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' })
+    for (const row of rows) {
+      const timestamp = Number(row.timestamp)
+      first ||= timestamp
+      last = timestamp
+      const senderName = String(row.senderName)
+      const sender = senders.get(senderName)
+      if (sender) sender.messages++
+      else senders.set(senderName, { senderName, isSelf: row.isSelf === 1, messages: 1 })
+      const type = String(row.type)
+      types.set(type, (types.get(type) ?? 0) + 1)
+      const date = new Date(timestamp * 1000)
+      const day = dayFormat.format(date)
+      days.set(day, (days.get(day) ?? 0) + 1)
+      const hour = date.getHours()
+      hours[hour] = (hours[hour] ?? 0) + 1
+    }
+    const byCount = (a: { count: number }, b: { count: number }) => b.count - a.count
+    const typeStats: TypeStat[] = [...types].map(([type, count]) => ({ type, count })).sort(byCount)
+    const dayStats: DayStat[] = [...days].map(([day, count]) => ({ day, count })).sort((a, b) => a.day.localeCompare(b.day))
+    return {
+      conversation, messages: rows.length, firstAt: first, lastAt: last,
+      participants: [...senders.values()].sort((a, b) => b.messages - a.messages).slice(0, 50),
+      types: typeStats, days: dayStats, hours,
+      items: this.digest({ ...scope, since: last - 7 * 86400, until: last }).items,
+    }
   }
 
   /**

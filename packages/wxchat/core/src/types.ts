@@ -115,4 +115,80 @@ export interface Workbench {
   media(id: number): Promise<Uint8Array>
   transcribe(id: number): Promise<string>
   scheduleDigest(hour: number, timeZone: string): Promise<string>
+  analyze(filter: Filter): Promise<ConversationAnalysis>
+}
+
+/** Author of one analysis bucket; `isSelf` marks the archive owner. */
+export interface ParticipantStat {
+  senderName: string
+  isSelf: boolean
+  messages: number
+}
+
+/** Message count of one native type in the analyzed thread. */
+export interface TypeStat {
+  type: string
+  count: number
+}
+
+/** Message count of one calendar day (local `YYYY-MM-DD`). */
+export interface DayStat {
+  day: string
+  count: number
+}
+
+/** Deterministic single-thread analysis; counts and candidate items only, never model output. */
+export interface ConversationAnalysis {
+  conversation: Conversation
+  messages: number
+  firstAt: number
+  lastAt: number
+  participants: ParticipantStat[]
+  types: TypeStat[]
+  days: DayStat[]
+  hours: number[]
+  items: ActionItem[]
+}
+
+/** Environment facts of the local collector; counts and paths, never content or keys. */
+export interface CollectorStatus {
+  python: string
+  platform: string
+  wechat: { installed: boolean; running: number }
+  accounts: { wxid: string; dataDir: string }[]
+  keys: { databases: number; keyed: number; messageDatabases: number; messageKeyed: number; missing: string[] }
+  wxkit: { path: string; version: string } | null
+  home: string
+  mirror: string
+}
+
+/** One local conversation the collector can export. */
+export interface LocalConversation {
+  user: string
+  name: string
+  rows: number
+  lastTime: number
+  kind: 'group' | 'chat'
+  hidden: boolean
+}
+
+/** Scope of one collection run; an empty `conversations` list selects every local thread. */
+export interface CollectRequest {
+  accountId: string
+  conversations: readonly string[]
+}
+
+/** Progress frames of one collector run; `done` is always last. */
+export type CollectorEvent =
+  | { type: 'phase'; phase: 'launch' | 'scan' | 'export' | 'ingest'; total?: number }
+  | { type: 'conversation'; user: string; name: string; rows: number; added: number; updated: number; unchanged: number; rejected: number }
+  | { type: 'skipped'; user: string; name: string; reason: string }
+  | { type: 'done'; conversations: number; skipped: number; messages: number }
+
+/** Scoped RPC signatures of the local collector. */
+export interface Collector {
+  status(): Promise<CollectorStatus>
+  listLocal(accountId: string): Promise<LocalConversation[]>
+  acquireKeys(signal: AbortSignal): AsyncIterable<CollectorEvent>
+  collectLocal(request: CollectRequest, signal: AbortSignal): AsyncIterable<CollectorEvent>
 }

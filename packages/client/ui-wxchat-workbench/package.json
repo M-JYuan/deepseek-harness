@@ -70,6 +70,7 @@
     "@deepseek-ai/dsh-client-ui-workspace": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
     "@deepseek-ai/dsh-wxchat-api": "workspace:*",
+    "@deepseek-ai/dsh-wxchat-collector": "workspace:*",
     "@deepseek-ai/dsh-wxchat-core": "workspace:*",
     "@testing-library/react": "^16.3.3",
     "clsx": "^2.1.1",

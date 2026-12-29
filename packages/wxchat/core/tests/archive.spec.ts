@@ -14,6 +14,22 @@ function usingArchive(run: (archive: Archive) => void): void {
 }
 
 describe('selected plain archives', () => {
+  it('analyzes one thread into sender, type, day and hour counts without a model', () => usingArchive((db) => {
+    const base = new Date(2025, 0, 10, 10).getTime() / 1000
+    db.ingest({ ...batch, jsonl: JSON.stringify({ ...record, timestamp: base }) })
+    db.ingest({ ...batch, jsonl: [1, 2, 3].map(n => JSON.stringify({ convId: 'team', msgId: `m${n}`, timestamp: base + n * 3600,
+      senderName: n === 3 ? '我' : '甲', isSelf: n === 3, type: n === 2 ? 'image' : 'text', text: n === 2 ? '[图片]' : '今天能交付吗？' })).join('\n') })
+    const result = db.analysis({ convUid: db.conversations({})[0]!.uid })!
+    expect(result).toMatchObject({ messages: 4, participants: [{ senderName: '甲', messages: 3 }, { senderName: '我', isSelf: true, messages: 1 }],
+      types: [{ type: 'text', count: 3 }, { type: 'image', count: 1 }] })
+    expect(result.days.reduce((sum, day) => sum + day.count, 0)).toBe(4)
+    expect(result.days.map(day => day.day)).toEqual([...result.days.map(day => day.day)].sort())
+    expect(result.hours.reduce((a, b) => a + b, 0)).toBe(4)
+    expect(result.items.map(item => item.kind)).toContain('question')
+    expect(db.analysis({ convUid: 'missing' })).toBeUndefined()
+    expect(() => db.analysis({})).toThrow(RangeError)
+  }))
+
   it('imports idempotently, isolates accounts and updates the full-text index', () => usingArchive((db) => {
     expect(db.ingest(batch)).toEqual({ added: 1, updated: 0, unchanged: 0, rejected: 0 })
     expect(db.ingest(batch).unchanged).toBe(1)

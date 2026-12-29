@@ -14,6 +14,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-wxchat-api/remote'
+import type {} from '@deepseek-ai/dsh-wxchat-collector/remote'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { WxchatBrandMark, WxchatBrandName, WxchatPanelIcon } from './Brand.tsx'
 import { isDeepLinkedSessionUrl } from './draft.ts'
@@ -31,9 +32,9 @@ import { WorkbenchPage, type WorkbenchPageInjected } from './WorkbenchPage.tsx'
 /** Services required before mounting the generated `wxchat` Remote contribution. */
 export const inject = ['remote', 'slots', 'locale']
 
-/** Services required after `remote:wxchat` is mounted. */
+/** Services required after `remote:wxchat` and `remote:wxchatCollector` are mounted. */
 export const PAGE_INJECT = [
-  'remote:wxchat', 'slots', 'locale', 'layout', 'uiWorkspace', 'sidebarRightTabs', 'sidebarRight',
+  'remote:wxchat', 'remote:wxchatCollector', 'slots', 'locale', 'layout', 'uiWorkspace', 'sidebarRightTabs', 'sidebarRight',
 ]
 
 /** Identity shared by `sidebar.panellist` and `main`. */
@@ -42,7 +43,7 @@ export const PANEL_ID = 'wxchat-workbench' as MainPanelId
 function registerUi(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-wxchat-workbench: dictionaries')
   const t = ctx.locale.bind(NS)
-  const controller = new WorkbenchController(ctx.remote.wxchat)
+  const controller = new WorkbenchController(ctx.remote.wxchat, ctx.remote.wxchatCollector)
 
   ctx.effect(() => () => { controller.dispose() }, 'ui-wxchat-workbench: controller')
   ctx.effect(() => ctx.sidebarRightTabs.register(wxchatEvidenceTabDefinition(t)), 'ui-wxchat-workbench: evidence tab type')
@@ -127,31 +128,42 @@ function registerUi(ctx: Context): void {
 }
 
 /**
- * Mount the `wxchat` Remote contribution once, then register UI surfaces;
- * withdraw surfaces before unmounting the Remote.
+ * Mount the `wxchat` and `wxchatCollector` Remote contributions once, then register UI surfaces;
+ * withdraw surfaces before unmounting the Remotes.
  * @param ctx - Client plugin context.
  * @param contribution - generated `@deepseek-ai/dsh-wxchat-api/remote` contribution.
- * @returns disposer that tears down UI surfaces before unmounting the Remote.
+ * @param collector - generated `@deepseek-ai/dsh-wxchat-collector/remote` contribution.
+ * @returns disposer that tears down UI surfaces before unmounting the Remotes.
  */
 export async function mountWxchatWorkbench(
   ctx: Context,
   contribution: TypertRemoteContribution,
+  collector: TypertRemoteContribution,
 ): Promise<() => Promise<void>> {
   const connection = ctx.get('connection')
   if (connection !== undefined && !connection.isLoopback) {
     return async () => {}
   }
   const unmountRemote = await ctx.remote.$mount(contribution)
+  let unmountCollector: () => Promise<void>
+  try {
+    unmountCollector = await ctx.remote.$mount(collector)
+  } catch (error) {
+    await unmountRemote()
+    throw error
+  }
   const ui = ctx.inject(PAGE_INJECT, registerUi)
   try {
     await ui
   } catch (error) {
     await ui.dispose()
+    await unmountCollector()
     await unmountRemote()
     throw error
   }
   return async () => {
     await ui.dispose()
+    await unmountCollector()
     await unmountRemote()
   }
 }
