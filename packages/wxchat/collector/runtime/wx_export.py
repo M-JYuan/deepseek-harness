@@ -76,10 +76,17 @@ def wechat_installed():
 
 
 def load_keys():
-    try:
-        return json.loads(wxprobe.KEYS_JSON.read_text()) if wxprobe.KEYS_JSON.exists() else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
+    """合并工作目录与 WX_EXPORT_KEY_FILES（冒号分隔）中的 keys_found.json；工作目录优先。"""
+    merged = {}
+    files = [p for p in os.environ.get("WX_EXPORT_KEY_FILES", "").split(os.pathsep) if p]
+    for p in files + [str(wxprobe.KEYS_JSON)]:
+        try:
+            data = json.loads(Path(p).read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(data, dict):
+            merged.update(data)
+    return merged
 
 
 def key_coverage():

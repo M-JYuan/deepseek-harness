@@ -27,7 +27,9 @@ The `wxchatCollector` Remote acquires WeChat database keys, decrypts a plaintext
 
 | Field | Default | Purpose |
 |---|---|---|
-| `workDir` | required | Keys, memory dumps, the decrypted mirror and per-run shards. |
+| `workDir` | required | Keys, memory dumps, the decrypted mirror and per-run shards. Created on first use. |
+| `keyFiles` | `[]` | Extra `keys_found.json` paths merged read-only; the workDir's own copy takes precedence. |
+| `mirrorDir` | `<workDir>/mirror` | Directory for the decrypted plaintext mirror. |
 | `pythonBin` | `python3` | Python 3.10+ interpreter; the runtime needs no third-party packages. |
 | `runtimeScript` | packaged runtime | Replacement runtime script for deployments that ship their own. |
 | `wxkitBin` | PATH / `WXKIT_BIN` | wxkit executable used to export thread JSONL. |

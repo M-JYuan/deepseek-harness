@@ -12,6 +12,10 @@ export interface Config {
   wxkitBin?: string | undefined
   /** Absolute directory for keys, memory dumps, the decrypted mirror and collection shards. */
   workDir: string
+  /** Extra `keys_found.json` files merged read-only after the workDir copy (workDir keys win). */
+  keyFiles: string[]
+  /** Directory for the decrypted plaintext mirror; defaults to `<workDir>/mirror`. */
+  mirrorDir?: string | undefined
   /** Deadline for `status` and `list` runs. */
   statusTimeoutMs: number
   /** Deadline for one key acquisition or collection run. */
@@ -28,6 +32,8 @@ export const Config: z<Partial<Config>, Config> = z.object({
   runtimeScript: z.union([z.string().min(1), z.const(undefined)]),
   wxkitBin: z.union([z.string().min(1), z.const(undefined)]),
   workDir: z.string().min(1).required(),
+  keyFiles: z.array(z.string().min(1)).default([]),
+  mirrorDir: z.union([z.string().min(1), z.const(undefined)]),
   statusTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(30_000),
   collectTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(1_800_000),
   graceMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(5_000),

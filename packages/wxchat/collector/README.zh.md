@@ -27,7 +27,9 @@ kind: "package-reference"
 
 | 字段 | 默认值 | 用途 |
 |---|---|---|
-| `workDir` | 必填 | 密钥、内存转储、解密镜像和每次采集的分片。 |
+| `workDir` | 必填 | 密钥、内存转储、解密镜像和每次采集的分片。首次使用时自动创建。 |
+| `keyFiles` | `[]` | 额外只读合并的 `keys_found.json` 路径；工作目录自带的同名文件优先。 |
+| `mirrorDir` | `<workDir>/mirror` | 明文解密镜像所在目录。 |
 | `pythonBin` | `python3` | Python 3.10+ 解释器；运行时不依赖任何第三方包。 |
 | `runtimeScript` | 包内运行时 | 自带运行时脚本的部署可替换。 |
 | `wxkitBin` | PATH / `WXKIT_BIN` | 用于导出会话 JSONL 的 wxkit 可执行文件。 |

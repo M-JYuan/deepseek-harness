@@ -25,7 +25,7 @@ async function fixture(env: NodeJS.ProcessEnv = {}, options: { missingWorkDir?: 
   ctx.provide('connection', { allowsRemoteAuthorities: false } as never)
   const hub = new Hub(ctx, { dataRoot: join(workDir, 'archive') })
   const collector = new Collector(ctx, { pythonBin: options.pythonBin ?? process.execPath, runtimeScript: fixtureScript, workDir,
-    statusTimeoutMs: 30_000, collectTimeoutMs: 60_000, graceMs: 1_000, maxLogBytes: 65_536 })
+    keyFiles: [], statusTimeoutMs: 30_000, collectTimeoutMs: 60_000, graceMs: 1_000, maxLogBytes: 65_536 })
   const owner = ctx.extend({ invocation: { peer: { principal: { kind: 'owner' } }, signal: new AbortController().signal } })
   const guest = ctx.extend({ invocation: { peer: { principal: { kind: 'guest' } } } })
   const dispose = async () => {

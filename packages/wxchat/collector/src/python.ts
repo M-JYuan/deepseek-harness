@@ -113,6 +113,8 @@ export class PythonRuntime {
       PYTHONUNBUFFERED: '1',
       PYTHONDONTWRITEBYTECODE: '1',
       WX_EXPORT_HOME: this.config.workDir,
+      ...(this.config.keyFiles.length === 0 ? {} : { WX_EXPORT_KEY_FILES: this.config.keyFiles.join(':') }),
+      ...(this.config.mirrorDir === undefined ? {} : { WX_EXPORT_MIRROR: this.config.mirrorDir }),
       ...(this.config.wxkitBin === undefined ? {} : { WXKIT_BIN: this.config.wxkitBin }),
     }
   }
