@@ -78,7 +78,7 @@ it('streams key acquisition phases', async () => {
   try {
     const frames: unknown[] = []
     for await (const frame of owner.acquireKeys(signal())) frames.push(frame)
-    expect(frames).toMatchObject([{ type: 'phase', phase: 'launch' }, { type: 'phase', phase: 'scan' }, { type: 'done', conversations: 0 }])
+    expect(frames).toMatchObject([{ type: 'phase', phase: 'launch' }, { type: 'phase', phase: 'scan' }, { type: 'progress', percent: 50 }, { type: 'done', conversations: 0 }])
   } finally { await dispose() }
 })
 

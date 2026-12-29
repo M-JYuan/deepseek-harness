@@ -161,7 +161,7 @@ export class PythonRuntime {
         try {
           const frame = JSON.parse(line) as Frame
           if (frame.type === 'done' || frame.type === 'status' || frame.type === 'conversations') final = frame
-          else if (frame.type !== 'error') events.push(frame)
+          else if (frame.type !== 'error' && frame.type !== 'progress') events.push(frame)
           if (frame.type !== 'error') await onEvent(frame)   // error 帧以 RemoteError 形式抛出，不进入事件流
         } catch (error) {
           stderr.push(`${line}\n`)

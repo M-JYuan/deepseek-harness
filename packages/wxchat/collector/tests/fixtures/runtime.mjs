@@ -27,6 +27,7 @@ switch (args[0]) {
     }
     emit({ type: 'phase', phase: 'launch' })
     emit({ type: 'phase', phase: 'scan' })
+    emit({ type: 'progress', percent: 50, found: 1, dbs: 3, elapsed: 2 })
     emit({ type: 'done', coverage: { databases: 3, keyed: 3, messageDatabases: 1, messageKeyed: 1, missing: [] } })
     break
   }

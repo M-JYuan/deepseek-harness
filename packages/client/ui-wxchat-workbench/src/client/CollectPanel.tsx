@@ -2,7 +2,7 @@
  * Local collection panel: environment facts (runtime, WeChat, keys, wxkit), key acquisition,
  * the exportable thread list with selection, and live collection progress into the archive.
  */
-import { useCallback, useMemo, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
@@ -62,6 +62,7 @@ function wechatLabel(collector: CollectorStatus, t: TranslateNS<'wxchat.workbenc
 function progressTitle(progress: CollectProgress, errorText: (code: string | undefined) => string, t: TranslateNS<'wxchat.workbench'>): string {
   if (progress.status === 'running') {
     if (progress.phase === 'launch') return t('collect.phaseLaunch')
+    if (progress.phase === 'scan' && progress.scanPercent !== null) return `${t('collect.phaseScan')} ${progress.scanPercent.toFixed(1)}%`
     if (progress.phase === 'scan') return t('collect.phaseScan')
     if (progress.phase === 'export') return t('collect.phaseExport', { total: progress.total })
     if (progress.phase === 'ingest') return t('collect.phaseIngest')
@@ -79,17 +80,38 @@ function matches(conv: LocalConversation, query: string): boolean {
   return q === '' || conv.name.toLowerCase().includes(q) || conv.user.toLowerCase().includes(q)
 }
 
+/** Elapsed seconds since a run started; ticks only while `running` is true. */
+function useElapsedSeconds(running: boolean): number {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    if (!running) return undefined
+    const start = Date.now()
+    setSeconds(0)
+    const timer = setInterval(() => { setSeconds(Math.floor((Date.now() - start) / 1000)) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [running])
+  return seconds
+}
+
+function formatElapsed(seconds: number, zh: boolean): string {
+  const m = Math.floor(seconds / 60)
+  const s = seconds % 60
+  if (m === 0) return zh ? `已用时 ${s} 秒` : `${s}s elapsed`
+  return zh ? `已用时 ${m} 分 ${s} 秒` : `${m}m ${s}s elapsed`
+}
+
 /** Render environment facts, key acquisition, thread selection and collection progress. */
 export function CollectPanel(props: CollectPanelProps): ReactNode {
   const { t, collector, progress } = props
-  const running = progress.status === 'running'
   const { localConversations, localQuery } = props
   const visible = useMemo(() => localConversations.filter(conv => matches(conv, localQuery)), [localConversations, localQuery])
   const selected = new Set(props.localSelected)
   const keysReady = collector !== null && collector.keys.messageKeyed > 0
   const keysComplete = collector !== null && collector.keys.messageKeyed === collector.keys.messageDatabases
   const account = props.localAccount ?? collector?.accounts[0]?.wxid ?? ''
-  const percent = percentOf(progress)
+  const percent = progress.phase === 'scan' && progress.scanPercent !== null ? progress.scanPercent : percentOf(progress)
+  const running = progress.status === 'running'
+  const elapsed = useElapsedSeconds(running)
 
   const errorText = (code: string | undefined): string => {
     const { key, vars } = collectErrorKey(code, progress.error ?? t('error.unknown'))
@@ -224,7 +246,7 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
         <section className={css.card} aria-live="polite">
           <div className={css.cardTitle}>
             <span>{progressTitle(progress, errorText, t)}</span>
-            <span className={css.paneHint}>{percent}%</span>
+            <span className={css.paneHint}>{running ? formatElapsed(elapsed, t('collect.statusTitle') === '本机环境') : `${percent}%`}</span>
           </div>
           <div className={css.progressTrack}>
             <div className={css.progressFill} style={{ width: `${percent}%` }} />

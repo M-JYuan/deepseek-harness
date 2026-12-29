@@ -52,6 +52,7 @@ PLAIN_RE = re.compile(rb"[xX]'([0-9a-fA-F]{64,192})'")
 RUN_RE = re.compile(rb"[\x00-\x0f\x20-\x2f\x50-\x5f\x70-\x7f]{32,96}")
 JUNK_RE = re.compile(rb"\x00{64,}")   # ≥64 字节的全零段；99 字节的 blob 不含全零段
 CIPHER_NAME = b"com.Tencent.WCDB.Config.Cipher"
+PROGRESS = None   # 可选回调：analyze() 每扫完一块调用一次，参数为进度字典
 # 签名字节：T[0] = 'x'^hex, T[1] = '\''^hex, T[66] = '\''^hex（与具体数据库无关）
 SIG_X = frozenset(ord("x") ^ h for h in b"0123456789abcdefABCDEF")
 SIG_Q = frozenset(ord("'") ^ h for h in b"0123456789abcdefABCDEF")
@@ -502,14 +503,17 @@ def analyze():
     sys.stdout.flush()
 
     def run_pass(masks_, stages_):
-        for ent in index:  # 已按 pid 排序，主进程最先
+        live = [ent for ent in index if (DUMP_DIR / ent["file"]).exists()]  # 已按 pid 排序，主进程最先
+        total_bytes = sum(ent["bytes"] for ent in live) or 1
+        for n, ent in enumerate(live):
             path = DUMP_DIR / ent["file"]
-            if not path.exists():
-                continue
             t0 = time.time()
             for base, chunk in iter_chunks(path):
                 report["cipher_name"] += chunk.count(CIPHER_NAME)
                 scan_chunk(chunk, base, ent["pid"], finder, masks_, report, stages=stages_)
+                if PROGRESS:
+                    PROGRESS({"dumps": len(live), "done": n, "bytes": total_bytes, "scanned": sum(e["bytes"] for e in live[:n]) + min(base + len(chunk), ent["bytes"]),
+                              "found": len(finder.found), "dbs": len(dbs)})
             print(f"  扫描 pid={ent['pid']} ({ent['bytes'] / 1e6:.0f}MB) 完成 ({time.time() - t0:.1f}s)，已验证密钥 {len(finder.found)}/{len(dbs)}  明文候选={finder.plain_count} 掩码候选={finder.masked_count} runs={report['runs']}")
             sys.stdout.flush()
             if len(finder.found) == len(dbs):

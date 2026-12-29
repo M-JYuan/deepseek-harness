@@ -94,6 +94,8 @@ function fakeCollector(overrides: Partial<WxchatCollectorRemote> = {}): WxchatCo
     ] })),
     acquireKeys: vi.fn(async function* () {
       yield { type: 'phase' as const, phase: 'launch' as const }
+      yield { type: 'phase' as const, phase: 'scan' as const }
+      yield { type: 'progress' as const, percent: 42, found: 5, dbs: 27, elapsed: 3 }
       yield { type: 'done' as const, conversations: 0, skipped: 0, messages: 0 }
     }),
     collectLocal: vi.fn(async function* () {
@@ -465,7 +467,7 @@ describe('workbench helpers and controller', () => {
       expect(remote.overview).toHaveBeenCalled()
       const keys = await ctrl.acquireKeys()
       expect(keys.status).toBe('done')
-      expect(keys.log).toEqual([{ key: 'collect.phaseLaunch' }])
+      expect(keys.log.map(line => line.key)).toEqual(['collect.phaseLaunch', 'collect.phaseScan', 'collect.scanProgress'])
     } finally { ctrl.dispose() }
   })
 

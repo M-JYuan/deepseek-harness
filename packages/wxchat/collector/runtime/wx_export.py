@@ -120,15 +120,26 @@ def cmd_keys(args):
     if running:
         fail(EXIT_RUNNING, "微信正在运行，请先完全退出微信（托盘图标也要退出）再获取密钥。", pids=running)
     if args.progress:
-        emit({"type": "phase", "phase": "launch"})
+        emit({"type": "phase", "phase": "launch", "note": "dump"})
     with contextlib.redirect_stdout(sys.stderr):      # 探针的人类可读进度全部走 stderr
         rc = wxprobe.capture()
     if rc != 0:
         fail(EXIT_ENV, "无法启动微信或转储内存，详见日志。")
     if args.progress:
         emit({"type": "phase", "phase": "scan"})
+    t0 = time.time()
+    last = [0.0]
+    def on_progress(p):
+        now = time.time()
+        if now - last[0] < 1.0:   # 每秒最多一帧
+            return
+        last[0] = now
+        emit({"type": "progress", "percent": round(p["scanned"] / max(p["bytes"], 1) * 100, 1), "dump": p["done"] + 1, "dumps": p["dumps"],
+              "found": p["found"], "dbs": p["dbs"], "elapsed": round(now - t0)})
+    wxprobe.PROGRESS = on_progress if args.progress else None
     with contextlib.redirect_stdout(sys.stderr):
         wxprobe.analyze()
+    wxprobe.PROGRESS = None
     cov = key_coverage()
     if cov["messageKeyed"] == 0:
         fail(EXIT_NO_KEYS, "未能从内存中找到任何消息库的密钥。请确认抓取时微信已登录并显示会话列表。", coverage=cov)

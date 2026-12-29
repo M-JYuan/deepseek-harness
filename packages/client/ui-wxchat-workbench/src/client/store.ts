@@ -53,7 +53,7 @@ const IDLE_IMPORT: ImportProgress = {
 }
 
 const IDLE_COLLECT: CollectProgress = {
-  status: 'idle', phase: null, total: 0, done: 0, skipped: 0, messages: 0, added: 0, updated: 0, unchanged: 0, rejected: 0, current: '', log: [],
+  status: 'idle', phase: null, scanPercent: null, total: 0, done: 0, skipped: 0, messages: 0, added: 0, updated: 0, unchanged: 0, rejected: 0, current: '', log: [],
 }
 
 /** Locale key of one collector phase. */
@@ -1005,6 +1005,11 @@ export class WorkbenchController {
         current: name, log: appendLog(p.log, { key: 'collect.logIngested', vars: { name, rows: frame.rows, added: frame.added } }) } })
       return
     }
+    if (frame.type === 'progress') {
+      this.patch({ collectProgress: { ...p, phase: 'scan', scanPercent: frame.percent,
+        log: appendLog(p.log, { key: 'collect.scanProgress', vars: { percent: frame.percent, found: frame.found, dbs: frame.dbs } }) } })
+      return
+    }
     if (frame.type === 'skipped') {
       const name = frame.name || frame.user
       this.patch({ collectProgress: { ...p, skipped: p.skipped + 1, current: name,
@@ -1043,7 +1048,7 @@ export class WorkbenchController {
       if (this.collectAbort === controller) this.collectAbort = null
     }
     final = this.state.collectProgress
-    if (final.status === 'done') await this.refreshAll()
+    if (final.status === 'done') await Promise.all([this.refreshAll(), this.loadCollectorStatus()])
     return final
   }
 

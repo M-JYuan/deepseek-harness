@@ -181,6 +181,7 @@ export interface CollectRequest {
 /** Progress frames of one collector run; `done` is always last. */
 export type CollectorEvent =
   | { type: 'phase'; phase: 'launch' | 'scan' | 'export' | 'ingest'; total?: number }
+  | { type: 'progress'; percent: number; found: number; dbs: number; elapsed: number }
   | { type: 'conversation'; user: string; name: string; rows: number; added: number; updated: number; unchanged: number; rejected: number }
   | { type: 'skipped'; user: string; name: string; reason: string }
   | { type: 'done'; conversations: number; skipped: number; messages: number }

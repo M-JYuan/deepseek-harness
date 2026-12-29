@@ -123,7 +123,6 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
   const handleGenerateDigest = useCallback((): void => { void controller.generateDigest() }, [controller])
   const handleAcquireKeys = useCallback(async (): Promise<void> => {
     const final = await controller.acquireKeys()
-    await controller.loadCollectorStatus()
     if (final.status === 'done') showNotice('success', t('collect.keysReady'))
     else if (final.status === 'error') {
       const { key, vars } = collectErrorKey(final.error, final.error ?? t('error.unknown'))

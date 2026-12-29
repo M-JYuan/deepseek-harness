@@ -109,7 +109,7 @@ export interface MediaPreview {
 
 /** One progress line, translated at render time. */
 export interface CollectLogLine {
-  readonly key: 'collect.phaseLaunch' | 'collect.phaseScan' | 'collect.phaseExport' | 'collect.phaseIngest' | 'collect.logIngested' | 'collect.logSkipped'
+  readonly key: 'collect.phaseLaunch' | 'collect.phaseScan' | 'collect.phaseExport' | 'collect.phaseIngest' | 'collect.logIngested' | 'collect.logSkipped' | 'collect.scanProgress'
   readonly vars?: Readonly<Record<string, unknown>> | undefined
 }
 
@@ -117,6 +117,7 @@ export interface CollectLogLine {
 export interface CollectProgress {
   readonly status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'
   readonly phase: 'launch' | 'scan' | 'export' | 'ingest' | null
+  readonly scanPercent: number | null
   readonly total: number
   readonly done: number
   readonly skipped: number

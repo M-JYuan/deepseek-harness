@@ -92,6 +92,8 @@ export function parseEvent(frame: Record<string, unknown>): RuntimeEvent | undef
       return { type: 'conversation', user: string(frame.user), name: string(frame.name), rows: number(frame.rows),
         sourceRows: number(frame.sourceRows), file }
     }
+    case 'progress':
+      return { type: 'progress', percent: number(frame.percent), found: number(frame.found), dbs: number(frame.dbs), elapsed: number(frame.elapsed) }
     case 'skipped':
       return { type: 'skipped', user: string(frame.user), name: string(frame.name), reason: string(frame.reason) }
     case 'done':
