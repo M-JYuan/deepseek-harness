@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "WeChat AI Workbench",
+    "description": "Local-first WeChat and WeCom workbench for user-selected exports, streaming JSONL import, search, context view, daily digests, media previews, and citation evidence."
+  }
+}

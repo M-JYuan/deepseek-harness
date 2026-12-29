@@ -1,6 +1,6 @@
 {
-  "name": "DeepSeek Harness",
-  "short_name": "DSH",
+  "name": "微信AI工作台",
+  "short_name": "微信AI工作台",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

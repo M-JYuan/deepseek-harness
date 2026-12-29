@@ -24,7 +24,9 @@
           - id: tool-registry-native
             name: '@deepseek-ai/dsh-tool-registry-native'
             config:
-              allow: [web_search, web_fetch]
+              allow: [web_search, web_fetch, wxchat_status, wxchat_list_conversations, wxchat_search_messages, wxchat_get_context, wxchat_digest]
+          - id: wxchat-tools
+            name: '@deepseek-ai/dsh-wxchat-tools'
           - id: tool-web
             name: '@deepseek-ai/dsh-tool-web'
             config:
