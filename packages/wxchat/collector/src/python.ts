@@ -2,6 +2,7 @@
  * Runs the bundled `runtime/wx_export.py` through the subprocess seam and translates its
  * line protocol and exit codes into typed values and Remote failures. One child at a time.
  */
+import { mkdir } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { SubprocessExecutableNotFoundError, type SubprocessHandle, type SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
@@ -127,18 +128,20 @@ export class PythonRuntime {
   async run(args: readonly string[], signal: AbortSignal, timeoutMs: number, onEvent: (frame: Frame) => Promise<void>): Promise<RunResult> {
     const deadline = AbortSignal.timeout(timeoutMs)
     const combined = AbortSignal.any([signal, deadline])
-    const argv = await this.argv(args)
+    await mkdir(this.config.workDir, { recursive: true, mode: 0o700 })
     let handle: SubprocessHandle
     try {
+      const argv = await this.argv(args)
       handle = this.subprocess.spawn({
         argv, cwd: this.config.workDir, graceMs: this.config.graceMs, signal: combined, env: this.environment(),
         stdio: { stdin: 'ignore', stdout: 'pipe', stderr: { maxBytes: this.config.maxLogBytes } },
       })
     } catch (error) {
-      if (error instanceof SubprocessExecutableNotFoundError) {
-        throw new RemoteError('wxchat-collector/unavailable', `Python ${this.config.pythonBin} is not installed.`, {})
+      const reason = error instanceof Error ? error.message : String(error)
+      if (error instanceof SubprocessExecutableNotFoundError || /ENOENT/u.test(reason)) {
+        throw new RemoteError('wxchat-collector/unavailable', reason, {})
       }
-      throw error
+      throw new RemoteError('wxchat-collector/failed', reason, {})
     }
     const events: Frame[] = []
     const failures: Error[] = []
@@ -165,7 +168,12 @@ export class PythonRuntime {
         }
       })
     })
-    const outcome = await handle.done
+    let outcome
+    try {
+      outcome = await handle.done
+    } catch (error) {
+      throw new RemoteError('wxchat-collector/unavailable', error instanceof Error ? error.message : String(error), {})
+    }
     await queue
     const failure = failures.at(0)
     if (failure) throw new RemoteError('wxchat-collector/failed', failure.message, {}, { cause: failure })

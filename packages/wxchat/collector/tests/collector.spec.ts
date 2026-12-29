@@ -13,8 +13,9 @@ const roots: Context[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(ctx => ctx.fiber.dispose())) })
 const fixtureScript = join(import.meta.dirname, 'fixtures', 'runtime.mjs')
 
-async function fixture(env: NodeJS.ProcessEnv = {}) {
-  const workDir = await mkdtemp(join(tmpdir(), 'dsh-wxchat-collector-'))
+async function fixture(env: NodeJS.ProcessEnv = {}, options: { missingWorkDir?: boolean; pythonBin?: string } = {}) {
+  const baseDir = await mkdtemp(join(tmpdir(), 'dsh-wxchat-collector-'))
+  const workDir = options.missingWorkDir ? join(baseDir, 'nested', 'collector') : baseDir
   const previous = { ...process.env }
   Object.assign(process.env, env)
   const ctx = new Context()
@@ -23,7 +24,7 @@ async function fixture(env: NodeJS.ProcessEnv = {}) {
   ctx.provide('webServer', { host: '127.0.0.1' } as never)
   ctx.provide('connection', { allowsRemoteAuthorities: false } as never)
   const hub = new Hub(ctx, { dataRoot: join(workDir, 'archive') })
-  const collector = new Collector(ctx, { pythonBin: process.execPath, runtimeScript: fixtureScript, workDir,
+  const collector = new Collector(ctx, { pythonBin: options.pythonBin ?? process.execPath, runtimeScript: fixtureScript, workDir,
     statusTimeoutMs: 30_000, collectTimeoutMs: 60_000, graceMs: 1_000, maxLogBytes: 65_536 })
   const owner = ctx.extend({ invocation: { peer: { principal: { kind: 'owner' } }, signal: new AbortController().signal } })
   const guest = ctx.extend({ invocation: { peer: { principal: { kind: 'guest' } } } })
@@ -31,7 +32,7 @@ async function fixture(env: NodeJS.ProcessEnv = {}) {
     hub.archive.close()
     for (const key of Object.keys(process.env)) if (!(key in previous)) Reflect.deleteProperty(process.env, key)
     Object.assign(process.env, previous)
-    await rm(workDir, { recursive: true, force: true })
+    await rm(baseDir, { recursive: true, force: true })
   }
   return { owner: owner.wxchatCollector, guest: guest.wxchatCollector, hub, collector, dispose }
 }
@@ -106,6 +107,23 @@ it('ingests every exported shard into the archive and reports per-thread counts'
     expect(hub.archive.conversations({ accountId: 'wxid_fixture' }).map(thread => thread.messageCount)).toEqual([600, 3])
     const again = await collect(owner, { accountId: 'wxid_fixture', conversations: ['peer'] })
     expect(again).toMatchObject([{ type: 'phase' }, { type: 'conversation', user: 'peer', rows: 3, added: 0, unchanged: 3 }, { type: 'done', messages: 3 }])
+  } finally { await dispose() }
+})
+
+it('creates a missing workDir before launching the runtime', async () => {
+  const { owner, dispose } = await fixture({}, { missingWorkDir: true })
+  try {
+    expect(await owner.status(signal())).toMatchObject({ python: '3.12.0' })
+    expect(await collect(owner, { accountId: 'wxid_fixture', conversations: ['peer'] })).toMatchObject([
+      { type: 'phase' }, { type: 'conversation', user: 'peer', added: 3 }, { type: 'done', conversations: 1 },
+    ])
+  } finally { await dispose() }
+})
+
+it('maps a missing Python interpreter to wxchat-collector/unavailable', async () => {
+  const { owner, dispose } = await fixture({}, { pythonBin: '/nonexistent/python-does-not-exist' })
+  try {
+    await expect(owner.status(signal())).rejects.toMatchObject({ code: 'wxchat-collector/unavailable' })
   } finally { await dispose() }
 })
 

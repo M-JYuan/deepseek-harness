@@ -39,6 +39,8 @@ type LocaleKey = WxchatWorkbenchKey
 
 /** Locale key and variables for one collector failure code. */
 export function collectErrorKey(code: string | undefined, fallback: string): { key: LocaleKey; vars?: Record<string, unknown> } {
+  if (code === 'gateway/carrier-lost') return { key: 'collect.errorCarrierLost' }
+  if (fallback.includes('Failed to fetch')) return { key: 'collect.errorHostDown' }
   if (code === 'wxchat-collector/wechat-running') return { key: 'collect.errorRunning' }
   if (code === 'wxchat-collector/keys-missing') return { key: 'collect.errorKeys' }
   if (code === 'wxchat-collector/busy') return { key: 'collect.errorBusy' }
@@ -113,7 +115,14 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
           </Button>
         </div>
         {props.collectorStatus === 'loading' && collector === null && <p className={css.mutedText}>{t('collect.statusLoading')}</p>}
-        {props.collectorStatus === 'error' && <p className={css.errorText} role="alert">{t('collect.statusError', { error: props.collectorError ?? t('error.unknown') })}</p>}
+        {props.collectorStatus === 'error' && (
+          <p className={css.errorText} role="alert">
+            {(() => {
+              const info = collectErrorKey(undefined, props.collectorError ?? '')
+              return info.key === 'collect.errorHostDown' ? t(info.key) : t('collect.statusError', { error: props.collectorError ?? t('error.unknown') })
+            })()}
+          </p>
+        )}
         {collector !== null && (
           <div className={css.kpiGrid}>
             <div className={css.kpiBox}>
