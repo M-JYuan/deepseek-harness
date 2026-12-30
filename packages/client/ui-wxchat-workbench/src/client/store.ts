@@ -1047,7 +1047,8 @@ export class WorkbenchController {
     const p = this.state.collectProgress
     if (frame.type === 'phase') {
       const key = phaseKey(frame.phase)
-      this.patch({ collectProgress: { ...p, phase: frame.phase, total: frame.total ?? p.total, log: appendLog(p.log, { key }) } })
+      this.patch({ collectProgress: { ...p, phase: frame.phase, total: frame.total ?? p.total,
+        log: appendLog(p.log, frame.phase === 'export' ? { key, vars: { total: frame.total ?? p.total } } : { key }) } })
       return
     }
     if (frame.type === 'conversation') {

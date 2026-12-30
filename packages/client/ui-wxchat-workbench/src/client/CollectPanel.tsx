@@ -175,205 +175,213 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
   void rest
 
   return (
-    <div className={css.collectLayout}>
-      <section className={css.card} aria-live="polite">
-        <div className={css.cardTitle}>
-          <span>{t('collect.statusTitle')}</span>
-          <div className={css.rowActions}>
-            <select
-              className={css.selectControl}
-              value={source}
-              aria-label={t('collect.sourceLabel')}
-              disabled={running}
-              onChange={(event) => { handleSource(event.target.value === 'wecom' ? 'wecom' : 'wechat') }}
-            >
-              <option value="wechat">{t('filter.sourceWechat')}</option>
-              <option value="wecom">{t('filter.sourceWecom')}</option>
-            </select>
-            <Button variant="outline" size="sm" disabled={props.collectorStatus === 'loading' || running} onClick={handleRefresh}>
-              {t('collect.refreshStatus')}
-            </Button>
-          </div>
+    <>
+      {running && (
+        <div className={css.collectTopBar} aria-hidden="true">
+          <div className={css.collectTopFill} style={{ width: `${percent}%` }} />
         </div>
-        {props.collectorStatus === 'loading' && collector === null && <p className={css.mutedText}>{t('collect.statusLoading')}</p>}
-        {props.collectorStatus === 'error' && (
-          <p className={css.errorText} role="alert">
-            {(() => {
-              const info = collectErrorKey(undefined, props.collectorError ?? '')
-              return info.key === 'collect.errorHostDown' ? t(info.key) : t('collect.statusError', { error: props.collectorError ?? t('error.unknown') })
-            })()}
-          </p>
-        )}
-        {collector !== null && !wecom && (
-          <div className={css.kpiGrid}>
-            <div className={css.kpiBox}>
-              <span className={css.kpiLabel}>{t('collect.python')}</span>
-              <span className={css.kpiValue}>{collector.python}</span>
+      )}
+      <div className={css.collectLayout}>
+        {progress.status !== 'idle' && (
+          <section className={clsx(css.card, css.collectProgressCard)} aria-live="polite">
+            <div className={css.cardTitle}>
+              <span>{progressTitle(progress, errorText, t)}</span>
+              <span className={css.paneHint}>{running ? formatElapsed(elapsed, t('collect.statusTitle') === '本机环境') : `${percent}%`}</span>
             </div>
-            <div className={clsx(css.kpiBox, !collector.wechat.installed && css.kpiBoxWarning)}>
-              <span className={css.kpiLabel}>{t('collect.wechat')}</span>
-              <span className={css.kpiValue}>{wechatLabel(collector, t)}</span>
+            <div className={css.progressTrack}>
+              <div className={css.progressFill} style={{ width: `${percent}%` }} />
             </div>
-            <div className={clsx(css.kpiBox, !keysReady && css.kpiBoxWarning)}>
-              <span className={css.kpiLabel}>{t('collect.keys')}</span>
-              <span className={css.kpiValue}>{t('collect.keysCoverage', { keyed: collector.keys.keyed, total: collector.keys.databases })}</span>
-              <span className={css.kpiLabel}>{keysComplete ? t('collect.keysReady') : t('collect.keysMissing', { count: collector.keys.messageDatabases - collector.keys.messageKeyed })}</span>
+            <div className={css.kpiGrid}>
+              <div className={css.kpiBox}><span className={css.kpiLabel}>{t('collect.metricThreads')}</span><span className={css.kpiValue}>{progress.done}</span></div>
+              <div className={css.kpiBox}><span className={css.kpiLabel}>{t('analysis.messages')}</span><span className={css.kpiValue}>{progress.messages}</span></div>
+              <div className={css.kpiBox}><span className={css.kpiLabel}>{t('import.metricAdded')}</span><span className={css.kpiValue}>{progress.added}</span></div>
+              <div className={css.kpiBox}><span className={css.kpiLabel}>{t('collect.metricSkipped')}</span><span className={css.kpiValue}>{progress.skipped}</span></div>
             </div>
-            <div className={clsx(css.kpiBox, collector.wxkit === null && css.kpiBoxWarning)}>
-              <span className={css.kpiLabel}>{t('collect.wxkit')}</span>
-              <span className={css.kpiValue}>{collector.wxkit?.version ?? t('collect.wxkitMissing')}</span>
-            </div>
-          </div>
-        )}
-        {collector !== null && wecom && (
-          <div className={css.kpiGrid}>
-            <div className={clsx(css.kpiBox, !collector.wecom.installed && css.kpiBoxWarning)}>
-              <span className={css.kpiLabel}>{t('filter.sourceWecom')}</span>
-              <span className={css.kpiValue}>{collector.wecom.installed ? t('collect.wecomInstalled', { count: collector.wecom.accounts.length }) : t('collect.wecomMissing')}</span>
-            </div>
-            <div className={clsx(css.kpiBox, !keysReady && css.kpiBoxWarning)}>
-              <span className={css.kpiLabel}>{t('collect.wecomMasterKey')}</span>
-              <span className={css.kpiValue}>{wecomAccount === undefined ? '—' : keysReady ? t('collect.wecomKeyOk') : t('collect.wecomKeyMissing')}</span>
-              {wecomAccount !== undefined && !keysReady && <span className={css.kpiLabel}>{t('collect.wecomKeyHint', { path: wecomKeyPath(wecomAccount.account) })}</span>}
-            </div>
-          </div>
-        )}
-        {!wecom && <p className={css.mutedText}>{t('collect.acquireKeysHint')}</p>}
-        {!wecom && (
-          <div className={css.rowActions}>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={running || collector === null || !collector.wechat.installed}
-              onClick={handleAcquire}
-            >
-              {progress.status === 'running' && progress.phase !== null && progress.phase !== 'export' && progress.phase !== 'ingest'
-                ? t('collect.acquireKeysRunning') : t('collect.acquireKeys')}
-            </Button>
-          </div>
-        )}
-      </section>
-
-      <section className={css.card}>
-        <div className={css.cardTitle}>
-          <span>{t('collect.listTitle')}</span>
-          <div className={css.rowActions}>
-            <span className={css.paneHint}>{t('collect.listAccount')}</span>
-            {choices.length > 1 ? (
-              <select
-                className={css.selectControl}
-                value={account}
-                aria-label={t('collect.listAccount')}
-                disabled={running}
-                onChange={(event) => { handleAccount(event.target.value) }}
-              >
-                {choices.map(id => <option key={id} value={id}>{id}</option>)}
-              </select>
-            ) : <span className={css.paneHint}>{account}</span>}
-            <Button variant="outline" size="sm" disabled={running || !keysReady || account === ''} onClick={handleLoad}>
-              {props.localStatus === 'idle' ? t('collect.listLoad') : t('collect.listReload')}
-            </Button>
-          </div>
-        </div>
-        {!keysReady && <p className={css.mutedText}>{wecom ? t('collect.wecomNeedsKey') : t('collect.needsKeys')}</p>}
-        {props.localStatus === 'loading' && <p className={css.mutedText}>{t('collect.listLoading')}</p>}
-        {props.localStatus === 'error' && (
-          <p className={css.errorText} role="alert">{t('collect.listError', { error: props.localError ?? t('error.unknown') })}</p>
-        )}
-        {props.localStatus === 'ready' && props.localConversations.length === 0 && <p className={css.mutedText}>{t('collect.listEmpty')}</p>}
-        {props.localConversations.length > 0 && (
-          <>
+            {progress.log.length > 0 && (
+              <pre className={css.collectLog}>
+                {progress.log.map((line) => {
+                  const vars = { ...line.vars }
+                  if (line.key === 'collect.waitProgress') vars.activity = vars.activity ? t('collect.waitActivity') : ''
+                  if (line.key === 'collect.phaseExport' && vars.total === undefined) vars.total = progress.total
+                  if (line.key === 'collect.logIngested') {
+                    const attached = typeof vars.attached === 'string' ? vars.attached : ''
+                    vars.attached = attached.startsWith('|') ? t('collect.logAttached', { attached: attached.slice(1) }) : ''
+                  }
+                  return t(line.key, vars)
+                }).join('\n')}
+              </pre>
+            )}
             <div className={css.rowActions}>
-              <input
-                type="search"
-                className={css.textInput}
-                value={props.localQuery}
-                placeholder={t('collect.searchPlaceholder')}
-                aria-label={t('collect.searchPlaceholder')}
-                onChange={(event) => { props.onLocalQuery(event.target.value) }}
-              />
-              <Button variant="ghost" size="sm" disabled={running} onClick={handleSelectAllVisible}>{t('collect.selectAll')}</Button>
-              <Button variant="ghost" size="sm" disabled={running} onClick={handleSelectNone}>{t('collect.selectNone')}</Button>
+              {running && <Button variant="outline" size="sm" onClick={props.onCancel}>{t('collect.cancel')}</Button>}
+              {!running && <Button variant="ghost" size="sm" onClick={props.onDismiss}>{t('collect.dismiss')}</Button>}
             </div>
-            <div className={clsx(css.collectActionBar, props.localSelected.length > 0 && css.collectActionBarActive)} role="toolbar" aria-label={t('collect.actions')}>
-              <span className={clsx(css.collectSelectedBadge, props.localSelected.length > 0 && css.collectSelectedBadgeActive)}>
-                {t('collect.selected', { count: props.localSelected.length, total: props.localConversations.length })}
-              </span>
-              <Button variant="primary" size="sm" disabled={running || props.localSelected.length === 0} onClick={handleCollectSelected}>
-                {t('collect.start')}
-              </Button>
-              <Button variant="outline" size="sm" disabled={running} onClick={handleCollectAll}>
-                {t('collect.startAll')}
-              </Button>
-              <Button variant="outline" size="sm" disabled={running || props.localSelected.length === 0}
-                title={t('collect.exportHint', { dir: exportRoot })} onClick={handleExport}>
-                {t('collect.exportToDisk')}
-              </Button>
-              <Button variant="ghost" size="sm" disabled={running || props.localSelected.length === 0} onClick={handleDelete}>
-                {t('collect.deleteFromArchive')}
-              </Button>
-              <label className={css.collectMediaToggle}>
-                <input type="checkbox" className={css.collectCheck} checked={props.withMedia} disabled={running} onChange={toggleMedia} />
-                <span className={css.paneHint}>{t('collect.withMedia')}</span>
-              </label>
-            </div>
-            <div className={css.collectList}>
-              {visible.map(conv => (
-                <label key={conv.user} className={clsx(css.collectRow, selected.has(conv.user) && css.collectRowSelected)}>
-                  <input
-                    type="checkbox"
-                    className={css.collectCheck}
-                    checked={selected.has(conv.user)}
-                    disabled={running}
-                    onChange={() => { props.onToggleLocal(conv.user) }}
-                  />
-                  <span className={css.convName}>{conv.name || conv.user}</span>
-                  <span className={css.convMeta}>
-                    <span className={clsx(css.sourceBadge, conv.kind === 'group' && css.sourceBadgeWecom)}>{conv.kind === 'group' ? t('collect.groupTag') : conv.user}</span>
-                    {conv.hidden && <span>{t('collect.hiddenTag')}</span>}
-                    <span>{t('collect.rows', { count: conv.rows })}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </>
+          </section>
         )}
-      </section>
-
-      {progress.status !== 'idle' && (
         <section className={css.card} aria-live="polite">
           <div className={css.cardTitle}>
-            <span>{progressTitle(progress, errorText, t)}</span>
-            <span className={css.paneHint}>{running ? formatElapsed(elapsed, t('collect.statusTitle') === '本机环境') : `${percent}%`}</span>
+            <span>{t('collect.statusTitle')}</span>
+            <div className={css.rowActions}>
+              <select
+                className={css.selectControl}
+                value={source}
+                aria-label={t('collect.sourceLabel')}
+                disabled={running}
+                onChange={(event) => { handleSource(event.target.value === 'wecom' ? 'wecom' : 'wechat') }}
+              >
+                <option value="wechat">{t('filter.sourceWechat')}</option>
+                <option value="wecom">{t('filter.sourceWecom')}</option>
+              </select>
+              <Button variant="outline" size="sm" disabled={props.collectorStatus === 'loading' || running} onClick={handleRefresh}>
+                {t('collect.refreshStatus')}
+              </Button>
+            </div>
           </div>
-          <div className={css.progressTrack}>
-            <div className={css.progressFill} style={{ width: `${percent}%` }} />
-          </div>
-          <div className={css.kpiGrid}>
-            <div className={css.kpiBox}><span className={css.kpiLabel}>{t('collect.metricThreads')}</span><span className={css.kpiValue}>{progress.done}</span></div>
-            <div className={css.kpiBox}><span className={css.kpiLabel}>{t('analysis.messages')}</span><span className={css.kpiValue}>{progress.messages}</span></div>
-            <div className={css.kpiBox}><span className={css.kpiLabel}>{t('import.metricAdded')}</span><span className={css.kpiValue}>{progress.added}</span></div>
-            <div className={css.kpiBox}><span className={css.kpiLabel}>{t('collect.metricSkipped')}</span><span className={css.kpiValue}>{progress.skipped}</span></div>
-          </div>
-          {progress.log.length > 0 && (
-            <pre className={css.collectLog}>
-              {progress.log.map((line) => {
-                const vars = { ...line.vars }
-                if (line.key === 'collect.waitProgress') vars.activity = vars.activity ? t('collect.waitActivity') : ''
-                if (line.key === 'collect.logIngested') {
-                  const attached = typeof vars.attached === 'string' ? vars.attached : ''
-                  vars.attached = attached.startsWith('|') ? t('collect.logAttached', { attached: attached.slice(1) }) : ''
-                }
-                return t(line.key, vars)
-              }).join('\n')}
-            </pre>
+          {props.collectorStatus === 'loading' && collector === null && <p className={css.mutedText}>{t('collect.statusLoading')}</p>}
+          {props.collectorStatus === 'error' && (
+            <p className={css.errorText} role="alert">
+              {(() => {
+                const info = collectErrorKey(undefined, props.collectorError ?? '')
+                return info.key === 'collect.errorHostDown' ? t(info.key) : t('collect.statusError', { error: props.collectorError ?? t('error.unknown') })
+              })()}
+            </p>
           )}
-          <div className={css.rowActions}>
-            {running && <Button variant="outline" size="sm" onClick={props.onCancel}>{t('collect.cancel')}</Button>}
-            {!running && <Button variant="ghost" size="sm" onClick={props.onDismiss}>{t('collect.dismiss')}</Button>}
-          </div>
+          {collector !== null && !wecom && (
+            <div className={css.kpiGrid}>
+              <div className={css.kpiBox}>
+                <span className={css.kpiLabel}>{t('collect.python')}</span>
+                <span className={css.kpiValue}>{collector.python}</span>
+              </div>
+              <div className={clsx(css.kpiBox, !collector.wechat.installed && css.kpiBoxWarning)}>
+                <span className={css.kpiLabel}>{t('collect.wechat')}</span>
+                <span className={css.kpiValue}>{wechatLabel(collector, t)}</span>
+              </div>
+              <div className={clsx(css.kpiBox, !keysReady && css.kpiBoxWarning)}>
+                <span className={css.kpiLabel}>{t('collect.keys')}</span>
+                <span className={css.kpiValue}>{t('collect.keysCoverage', { keyed: collector.keys.keyed, total: collector.keys.databases })}</span>
+                <span className={css.kpiLabel}>{keysComplete ? t('collect.keysReady') : t('collect.keysMissing', { count: collector.keys.messageDatabases - collector.keys.messageKeyed })}</span>
+              </div>
+              <div className={clsx(css.kpiBox, collector.wxkit === null && css.kpiBoxWarning)}>
+                <span className={css.kpiLabel}>{t('collect.wxkit')}</span>
+                <span className={css.kpiValue}>{collector.wxkit?.version ?? t('collect.wxkitMissing')}</span>
+              </div>
+            </div>
+          )}
+          {collector !== null && wecom && (
+            <div className={css.kpiGrid}>
+              <div className={clsx(css.kpiBox, !collector.wecom.installed && css.kpiBoxWarning)}>
+                <span className={css.kpiLabel}>{t('filter.sourceWecom')}</span>
+                <span className={css.kpiValue}>{collector.wecom.installed ? t('collect.wecomInstalled', { count: collector.wecom.accounts.length }) : t('collect.wecomMissing')}</span>
+              </div>
+              <div className={clsx(css.kpiBox, !keysReady && css.kpiBoxWarning)}>
+                <span className={css.kpiLabel}>{t('collect.wecomMasterKey')}</span>
+                <span className={css.kpiValue}>{wecomAccount === undefined ? '—' : keysReady ? t('collect.wecomKeyOk') : t('collect.wecomKeyMissing')}</span>
+                {wecomAccount !== undefined && !keysReady && <span className={css.kpiLabel}>{t('collect.wecomKeyHint', { path: wecomKeyPath(wecomAccount.account) })}</span>}
+              </div>
+            </div>
+          )}
+          {!wecom && <p className={css.mutedText}>{t('collect.acquireKeysHint')}</p>}
+          {!wecom && (
+            <div className={css.rowActions}>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={running || collector === null || !collector.wechat.installed}
+                onClick={handleAcquire}
+              >
+                {progress.status === 'running' && progress.phase !== null && progress.phase !== 'export' && progress.phase !== 'ingest'
+                  ? t('collect.acquireKeysRunning') : t('collect.acquireKeys')}
+              </Button>
+            </div>
+          )}
         </section>
-      )}
-    </div>
+
+        <section className={css.card}>
+          <div className={css.cardTitle}>
+            <span>{t('collect.listTitle')}</span>
+            <div className={css.rowActions}>
+              <span className={css.paneHint}>{t('collect.listAccount')}</span>
+              {choices.length > 1 ? (
+                <select
+                  className={css.selectControl}
+                  value={account}
+                  aria-label={t('collect.listAccount')}
+                  disabled={running}
+                  onChange={(event) => { handleAccount(event.target.value) }}
+                >
+                  {choices.map(id => <option key={id} value={id}>{id}</option>)}
+                </select>
+              ) : <span className={css.paneHint}>{account}</span>}
+              <Button variant="outline" size="sm" disabled={running || !keysReady || account === ''} onClick={handleLoad}>
+                {props.localStatus === 'idle' ? t('collect.listLoad') : t('collect.listReload')}
+              </Button>
+            </div>
+          </div>
+          {!keysReady && <p className={css.mutedText}>{wecom ? t('collect.wecomNeedsKey') : t('collect.needsKeys')}</p>}
+          {props.localStatus === 'loading' && <p className={css.mutedText}>{t('collect.listLoading')}</p>}
+          {props.localStatus === 'error' && (
+            <p className={css.errorText} role="alert">{t('collect.listError', { error: props.localError ?? t('error.unknown') })}</p>
+          )}
+          {props.localStatus === 'ready' && props.localConversations.length === 0 && <p className={css.mutedText}>{t('collect.listEmpty')}</p>}
+          {props.localConversations.length > 0 && (
+            <>
+              <div className={css.rowActions}>
+                <input
+                  type="search"
+                  className={css.textInput}
+                  value={props.localQuery}
+                  placeholder={t('collect.searchPlaceholder')}
+                  aria-label={t('collect.searchPlaceholder')}
+                  onChange={(event) => { props.onLocalQuery(event.target.value) }}
+                />
+                <Button variant="ghost" size="sm" disabled={running} onClick={handleSelectAllVisible}>{t('collect.selectAll')}</Button>
+                <Button variant="ghost" size="sm" disabled={running} onClick={handleSelectNone}>{t('collect.selectNone')}</Button>
+              </div>
+              <div className={clsx(css.collectActionBar, props.localSelected.length > 0 && css.collectActionBarActive)} role="toolbar" aria-label={t('collect.actions')}>
+                <span className={clsx(css.collectSelectedBadge, props.localSelected.length > 0 && css.collectSelectedBadgeActive)}>
+                  {t('collect.selected', { count: props.localSelected.length, total: props.localConversations.length })}
+                </span>
+                <Button variant="primary" size="sm" disabled={running || props.localSelected.length === 0} onClick={handleCollectSelected}>
+                  {t('collect.start')}
+                </Button>
+                <Button variant="outline" size="sm" disabled={running} onClick={handleCollectAll}>
+                  {t('collect.startAll')}
+                </Button>
+                <Button variant="outline" size="sm" disabled={running || props.localSelected.length === 0}
+                  title={t('collect.exportHint', { dir: exportRoot })} onClick={handleExport}>
+                  {t('collect.exportToDisk')}
+                </Button>
+                <Button variant="ghost" size="sm" disabled={running || props.localSelected.length === 0} onClick={handleDelete}>
+                  {t('collect.deleteFromArchive')}
+                </Button>
+                <label className={css.collectMediaToggle}>
+                  <input type="checkbox" className={css.collectCheck} checked={props.withMedia} disabled={running} onChange={toggleMedia} />
+                  <span className={css.paneHint}>{t('collect.withMedia')}</span>
+                </label>
+              </div>
+              <div className={css.collectList}>
+                {visible.map(conv => (
+                  <label key={conv.user} className={clsx(css.collectRow, selected.has(conv.user) && css.collectRowSelected)}>
+                    <input
+                      type="checkbox"
+                      className={css.collectCheck}
+                      checked={selected.has(conv.user)}
+                      disabled={running}
+                      onChange={() => { props.onToggleLocal(conv.user) }}
+                    />
+                    <span className={css.convName}>{conv.name || conv.user}</span>
+                    <span className={css.convMeta}>
+                      <span className={clsx(css.sourceBadge, conv.kind === 'group' && css.sourceBadgeWecom)}>{conv.kind === 'group' ? t('collect.groupTag') : conv.user}</span>
+                      {conv.hidden && <span>{t('collect.hiddenTag')}</span>}
+                      <span>{t('collect.rows', { count: conv.rows })}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+
+      </div>
+    </>
   )
 }
