@@ -53,6 +53,7 @@ RUN_RE = re.compile(rb"[\x00-\x0f\x20-\x2f\x50-\x5f\x70-\x7f]{32,96}")
 JUNK_RE = re.compile(rb"\x00{64,}")   # ≥64 字节的全零段；99 字节的 blob 不含全零段
 CIPHER_NAME = b"com.Tencent.WCDB.Config.Cipher"
 PROGRESS = None   # 可选回调：analyze() 每扫完一块调用一次，参数为进度字典
+DUMP_PROGRESS = None   # 可选回调：capture() 等待登录/转储期间调用，参数为进度字典
 # 签名字节：T[0] = 'x'^hex, T[1] = '\''^hex, T[66] = '\''^hex（与具体数据库无关）
 SIG_X = frozenset(ord("x") ^ h for h in b"0123456789abcdefABCDEF")
 SIG_Q = frozenset(ord("'") ^ h for h in b"0123456789abcdefABCDEF")
@@ -117,6 +118,10 @@ def dump_process(pid, idx):
         return comm, -1, str(ex)
     maps = Path(f"/proc/{pid}/maps").read_text().splitlines()
     segments, total, zeros = [], 0, 0
+    readable = sum(int(l.split()[0].split("-")[1], 16) - int(l.split()[0].split("-")[0], 16)
+                   for l in maps if l.split()[1].startswith("r") and not (l.split(None, 5)[5] if len(l.split(None, 5)) > 5 else "").startswith(SKIP_PREFIX)
+                   and int(l.split()[0].split("-")[1], 16) - int(l.split()[0].split("-")[0], 16) <= 4 << 30)
+    scanned_bytes = 0
     with open(out, "wb") as fo:
         for line in maps:
             parts = line.split(None, 5)
@@ -136,7 +141,12 @@ def dump_process(pid, idx):
                 except OSError:
                     gaps += 1
                     pos += n
+                    scanned_bytes += n
                     continue
+                scanned_bytes += n
+                if DUMP_PROGRESS:
+                    DUMP_PROGRESS({"pid": pid, "comm": comm, "percent": round(scanned_bytes / max(readable, 1) * 100, 1),
+                                   "bytes": total + wrote, "stage": "dump"})
                 if blk.count(0) == len(blk):  # 跳过全零块，缩小快照
                     zeros += len(blk)
                     pos += n
@@ -214,6 +224,8 @@ def wait_for_db_activity(child, t0, max_wait=240, settle=8):
             return False
         n = changed_files_since(t0)
         now = time.time() - t0
+        if DUMP_PROGRESS:
+            DUMP_PROGRESS({"stage": "wait", "elapsed": round(now), "activity": n, "max": max_wait})
         if n:
             if seen_at is None:
                 seen_at = now
@@ -258,7 +270,9 @@ def capture():
     members = session_members(token, child.pid)
     print(f"会话进程 {members}，开始转储内存...")
     with open(INDEX, "w") as idx:
-        for pid in members:
+        for n_done, pid in enumerate(members):
+            if DUMP_PROGRESS:
+                DUMP_PROGRESS({"stage": "dump", "pid": pid, "comm": read_comm(pid), "index": n_done, "count": len(members), "percent": 0.0})
             try:
                 comm, total, zeros = dump_process(pid, idx)
                 if total < 0:

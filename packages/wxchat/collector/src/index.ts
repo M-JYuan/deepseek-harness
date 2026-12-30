@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-wxchat-core'
-import type { CollectorEvent, CollectorSource, CollectorStatus, CollectRequest, ImportBatch, ImportResult, LocalConversation } from '@deepseek-ai/dsh-wxchat-core/types'
+import type { CollectorEvent, CollectorSource, CollectorStatus, CollectRequest, ImportBatch, ImportResult } from '@deepseek-ai/dsh-wxchat-core/types'
 import { isLoopbackHost } from '@deepseek-ai/dsh-host-webserver'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { Config } from './config.ts'
@@ -98,18 +98,29 @@ export default class WxchatCollector extends TypertRemoteService {
   }
 
   /**
-   * List exportable threads of one local account.
+   * List exportable threads of one local account, streaming progress while the mirror is decrypted.
    * @param accountId - Local account directory name (`wxid`) or WeCom account id.
    * @param source - Personal WeChat (default) or WeCom.
-   * @param signal - RPC cancellation.
-   * @returns Threads ordered by latest activity.
+   * @param signal - Stream cancellation.
+   * @returns Progress frames, then one `conversations` frame.
    */
-  @Remote
-  async listLocal(accountId: string, source: CollectorSource | undefined, signal: AbortSignal): Promise<LocalConversation[]> {
+  @Remote({ mode: 'stream' })
+  async *listLocal(accountId: string, source: CollectorSource | undefined, signal: AbortSignal): AsyncIterable<CollectorEvent> {
     this.archive()
     if (!accountId || accountId.length > 100) throw new RemoteError('gateway/bad-request', 'Invalid account.', {})
     const picked = source === 'wecom' ? 'wecom' : 'wechat'
-    return this.runtime.list(accountId, picked, signal)
+    const channel = new Channel<CollectorEvent>()
+    void this.runtime.list(accountId, picked, signal, async (event) => {
+      if (event.type !== 'conversation' && event.type !== 'conversations') channel.push(event)
+      return Promise.resolve()
+    }).then((conversations) => {
+      channel.push({ type: 'conversations', conversations })
+      channel.close()
+    }, (error: unknown) => { channel.close(error) })
+    for (let frame = await channel.next(); !frame.done; frame = await channel.next()) {
+      signal.throwIfAborted()
+      yield frame.value
+    }
   }
 
   /**

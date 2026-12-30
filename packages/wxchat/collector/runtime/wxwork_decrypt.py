@@ -101,6 +101,9 @@ def fix_header(P, npages):
     return bytes(p)
 
 
+DECRYPT_PROGRESS = None   # 可选回调：decrypt_db 期间调用，参数为 (已解密页, 总页数)
+
+
 def decrypt_db(raw, master):
     n = len(raw) // PAGE
     out = bytearray()
@@ -110,6 +113,8 @@ def decrypt_db(raw, master):
             out += fix_header(decrypt_page1(C, master), n)
         else:
             out += _cbc_dec(page_key(master, p), page_iv(p), C)
+        if DECRYPT_PROGRESS and (p & 0x3F) == 0x3F:
+            DECRYPT_PROGRESS(p, n)
     return bytes(out)
 
 

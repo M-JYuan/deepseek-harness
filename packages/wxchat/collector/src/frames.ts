@@ -112,8 +112,21 @@ export function parseEvent(frame: Record<string, unknown>): RuntimeEvent | undef
       return { type: 'conversation', user: string(frame.user), name: string(frame.name), rows: number(frame.rows),
         sourceRows: number(frame.sourceRows), file }
     }
-    case 'progress':
+    case 'progress': {
+      const stage = frame.stage
+      if (stage === 'wait') {
+        return { type: 'listProgress', stage: 'wait', percent: 0, elapsed: number(frame.elapsed), detail: number(frame.activity) > 0 ? 'activity' : '', done: 0, total: 0 }
+      }
+      if (stage === 'dump' || stage === 'decrypt') {
+        const detail = stage === 'dump' ? string(frame.comm) : string(frame.db)
+        const total = stage === 'dump' ? number(frame.count) : number(frame.total)
+        const done = stage === 'dump' ? number(frame.index) : number(frame.done)
+        return { type: 'listProgress', stage, percent: number(frame.percent), elapsed: 0, detail, done, total }
+      }
       return { type: 'progress', percent: number(frame.percent), found: number(frame.found), dbs: number(frame.dbs), elapsed: number(frame.elapsed) }
+    }
+    case 'conversations':
+      return { type: 'conversations', conversations: parseConversations(frame) }
     case 'skipped':
       return { type: 'skipped', user: string(frame.user), name: string(frame.name), reason: string(frame.reason) }
     case 'done':

@@ -17,6 +17,7 @@ import type {
   CollectorEvent,
   CollectorStatus,
   Conversation,
+  LocalConversation,
   DigestPreset,
   EvidencePin,
   Filter,
@@ -54,14 +55,15 @@ const IDLE_IMPORT: ImportProgress = {
 }
 
 const IDLE_COLLECT: CollectProgress = {
-  status: 'idle', phase: null, scanPercent: null, total: 0, done: 0, skipped: 0, messages: 0, added: 0, updated: 0, unchanged: 0, rejected: 0, current: '', log: [],
+  status: 'idle', phase: null, scanPercent: null, detail: '', total: 0, done: 0, skipped: 0, messages: 0, added: 0, updated: 0, unchanged: 0, rejected: 0, current: '', log: [],
 }
 
 /** Locale key of one collector phase. */
-function phaseKey(phase: 'launch' | 'scan' | 'export' | 'ingest'): CollectLogLine['key'] {
+function phaseKey(phase: 'launch' | 'scan' | 'export' | 'ingest' | 'decrypt'): CollectLogLine['key'] {
   if (phase === 'launch') return 'collect.phaseLaunch'
   if (phase === 'scan') return 'collect.phaseScan'
   if (phase === 'export') return 'collect.phaseExport'
+  if (phase === 'decrypt') return 'collect.phaseDecrypt'
   return 'collect.phaseIngest'
 }
 
@@ -981,14 +983,22 @@ export class WorkbenchController {
     if (!accountId) return
     const req = ++this.localReq
     this.patch({ localStatus: 'loading', localAccount: accountId, localError: undefined })
-    const result = await settle(() => this.collector.listLocal(accountId, source))
-    if (this.disposed || req !== this.localReq) return
-    if (result === undefined || !result.ok) {
-      this.patch({ localStatus: 'error', localError: errorText(result, 'Local conversations unavailable') })
-      return
-    }
-    const selected = new Set(this.state.localSelected)
-    this.patch({ localStatus: 'ready', localConversations: result.value, localSelected: result.value.filter(conv => selected.has(conv.user)).map(conv => conv.user) })
+    let conversations: LocalConversation[] | null = null
+    await this.runCollect(signal => this.collector.listLocal(accountId, source, signal), {
+      initial: { phase: 'list', log: [{ key: 'collect.phaseList' }] },
+      onFrame: (frame) => {
+        if (frame.type === 'conversations') conversations = frame.conversations
+      },
+      req,
+      onDone: () => {
+        const selected = new Set(this.state.localSelected)
+        this.patch({ localStatus: 'ready', localConversations: conversations ?? [],
+          localSelected: (conversations ?? []).filter(conv => selected.has(conv.user)).map(conv => conv.user) })
+      },
+      onError: (code, message) => {
+        this.patch({ localStatus: 'error', localError: code ?? message })
+      },
+    })
   }
 
   /**
@@ -1041,6 +1051,15 @@ export class WorkbenchController {
         log: appendLog(p.log, { key: 'collect.scanProgress', vars: { percent: frame.percent, found: frame.found, dbs: frame.dbs } }) } })
       return
     }
+    if (frame.type === 'listProgress') {
+      const key = frame.stage === 'wait' ? 'collect.waitProgress' : frame.stage === 'dump' ? 'collect.dumpProgress' : 'collect.decryptProgress'
+      const vars = frame.stage === 'wait' ? { elapsed: frame.elapsed, activity: frame.detail }
+        : frame.stage === 'dump' ? { index: frame.done + 1, count: frame.total, comm: frame.detail, percent: frame.percent }
+          : { done: frame.done + 1, total: frame.total, db: frame.detail, percent: frame.percent }
+      this.patch({ collectProgress: { ...p, phase: frame.stage === 'decrypt' ? 'decrypt' : p.phase ?? 'launch', scanPercent: frame.percent || null, detail: frame.detail,
+        log: appendLog(p.log, { key, vars }) } })
+      return
+    }
     if (frame.type === 'skipped') {
       const name = frame.name || frame.user
       this.patch({ collectProgress: { ...p, skipped: p.skipped + 1, current: name,
@@ -1055,31 +1074,42 @@ export class WorkbenchController {
    * @param start - Opens the stream with the owned abort signal.
    * @returns The final progress snapshot.
    */
-  private async runCollect(start: (signal: AbortSignal) => AsyncIterable<RemoteDecoded<CollectorEvent>>): Promise<CollectProgress> {
+  private async runCollect(start: (signal: AbortSignal) => AsyncIterable<RemoteDecoded<CollectorEvent>>, hooks?: {
+    readonly initial?: Partial<CollectProgress>
+    readonly onFrame?: (frame: RemoteDecoded<CollectorEvent>) => void
+    readonly onError?: (code: string | undefined, message: string) => void
+    readonly onDone?: () => void
+    readonly req?: number
+    readonly quiet?: boolean
+  }): Promise<CollectProgress> {
     this.collectAbort?.abort()
     const controller = new AbortController()
     this.collectAbort = controller
-    this.patch({ collectProgress: { ...IDLE_COLLECT, status: 'running' } })
+    this.patch({ collectProgress: { ...IDLE_COLLECT, ...hooks?.initial, status: 'running' } })
     let final = this.state.collectProgress
     try {
       for await (const frame of start(controller.signal)) {
         if (this.disposed || this.collectAbort !== controller) return this.state.collectProgress
+        if (hooks?.req !== undefined && hooks.req !== this.localReq) return this.state.collectProgress
+        hooks?.onFrame?.(frame)
         this.applyCollectFrame(frame)
         final = this.state.collectProgress
       }
       if (final.status === 'running') this.patch({ collectProgress: { ...final, status: 'done', phase: null } })
+      hooks?.onDone?.()
     } catch (error) {
       if (!this.disposed && this.collectAbort === controller) {
         const code = (error as { code?: string }).code
         const message = error instanceof Error ? error.message : String(error)
         this.patch({ collectProgress: { ...this.state.collectProgress, status: controller.signal.aborted ? 'cancelled' : 'error', phase: null,
           error: code ?? message } })
+        hooks?.onError?.(code, message)
       }
     } finally {
       if (this.collectAbort === controller) this.collectAbort = null
     }
     final = this.state.collectProgress
-    if (final.status === 'done') await Promise.all([this.refreshAll(), this.loadCollectorStatus()])
+    if (final.status === 'done' && hooks?.quiet !== true) await Promise.all([this.refreshAll(), this.loadCollectorStatus()])
     return final
   }
 

@@ -89,11 +89,14 @@ function progressTitle(progress: CollectProgress, errorText: (code: string | und
     if (progress.phase === 'launch') return t('collect.phaseLaunch')
     if (progress.phase === 'scan' && progress.scanPercent !== null) return `${t('collect.phaseScan')} ${progress.scanPercent.toFixed(1)}%`
     if (progress.phase === 'scan') return t('collect.phaseScan')
+    if (progress.phase === 'decrypt') return progress.scanPercent !== null ? `${t('collect.phaseDecrypt')} ${progress.scanPercent.toFixed(1)}%` : t('collect.phaseDecrypt')
+    if (progress.phase === 'list') return t('collect.phaseList')
     if (progress.phase === 'export') return t('collect.phaseExport', { total: progress.total })
     if (progress.phase === 'ingest') return t('collect.phaseIngest')
     return t('collect.running')
   }
   if (progress.status === 'done') {
+    if (progress.phase === 'list') return t('collect.listDone')
     return t('collect.done', { conversations: progress.done, messages: progress.messages, added: progress.added, updated: progress.updated, skipped: progress.skipped })
   }
   if (progress.status === 'cancelled') return t('collect.cancelled')
@@ -136,7 +139,7 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
   const keysComplete = keysReady
   const choices = accountChoices(collector, props.source)
   const account = props.localAccount ?? choices[0] ?? ''
-  const percent = progress.phase === 'scan' && progress.scanPercent !== null ? progress.scanPercent : percentOf(progress)
+  const percent = (progress.phase === 'scan' || progress.phase === 'decrypt') && progress.scanPercent !== null ? progress.scanPercent : percentOf(progress)
   const running = progress.status === 'running'
   const elapsed = useElapsedSeconds(running)
 

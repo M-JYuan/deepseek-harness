@@ -89,10 +89,13 @@ function fakeCollector(overrides: Partial<WxchatCollectorRemote> = {}): WxchatCo
     status: vi.fn(async () => ({ ok: true as const, value: { python: '3.12.0', platform: 'linux', wechat: { installed: true, running: 1 }, accounts: [{ wxid: 'wxid_local', dataDir: '/x' }],
       keys: { databases: 3, keyed: 2, messageDatabases: 1, messageKeyed: 1, missing: ['migrate/x.db'] }, wxkit: { path: '/usr/bin/wxkit', version: 'wxkit 0.10.1' }, home: '/h', mirror: '/m',
       wecom: { installed: true, running: 0, mirror: '/wm', accounts: [{ account: '1688000000000001', dataDir: '/w', hasKey: true, masterOk: true, error: '' }] } } })),
-    listLocal: vi.fn(async (_accountId: string, _source: Source | undefined) => ({ ok: true as const, value: [
-      { user: 'group@chatroom', name: '项目组', rows: 600, lastTime: 1750000000, kind: 'group' as const, hidden: false },
-      { user: 'peer', name: '', rows: 3, lastTime: 1750000100, kind: 'chat' as const, hidden: true },
-    ] })),
+    listLocal: vi.fn((_accountId: string, _source: Source | undefined) => (async function* () {
+      yield { type: 'listProgress' as const, stage: 'decrypt' as const, percent: 50, elapsed: 0, detail: 'message_0.db', done: 1, total: 12 }
+      yield { type: 'conversations' as const, conversations: [
+        { user: 'group@chatroom', name: '项目组', rows: 600, lastTime: 1750000000, kind: 'group' as const, hidden: false },
+        { user: 'peer', name: '', rows: 3, lastTime: 1750000100, kind: 'chat' as const, hidden: true },
+      ] }
+    })()),
     acquireKeys: vi.fn(async function* () {
       yield { type: 'phase' as const, phase: 'launch' as const }
       yield { type: 'phase' as const, phase: 'scan' as const }
@@ -446,11 +449,12 @@ describe('workbench helpers and controller', () => {
       ctrl.setCollectSource('wecom')
       expect(ctrl.store.getSnapshot()).toMatchObject({ collectSource: 'wecom', localAccount: '1688000000000001', localConversations: [] })
       await ctrl.loadLocalConversations()
-      expect(collector.listLocal).toHaveBeenLastCalledWith('1688000000000001', 'wecom')
+      expect(collector.listLocal).toHaveBeenLastCalledWith('1688000000000001', 'wecom', expect.any(AbortSignal))
       ctrl.setCollectSource('wechat')
       await ctrl.loadLocalConversations()
-      expect(collector.listLocal).toHaveBeenCalledWith('wxid_local', 'wechat')
+      expect(collector.listLocal).toHaveBeenCalledWith('wxid_local', 'wechat', expect.any(AbortSignal))
       expect(ctrl.store.getSnapshot().localStatus).toBe('ready')
+      expect(ctrl.store.getSnapshot().collectProgress.log.map(line => line.key)).toEqual(['collect.phaseList', 'collect.decryptProgress'])
       expect(ctrl.store.getSnapshot().localConversations[0]).toMatchObject({ user: 'group@chatroom', rows: 600 })
       ctrl.toggleLocal('group@chatroom')
       ctrl.setLocalSelected(['group@chatroom', 'peer'])

@@ -27,6 +27,10 @@ def log(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
+PROGRESS = None   # 可选回调：解密镜像期间调用，参数为进度字典
+done_list = []
+
+
 # ───────────────────────── 账号与密钥 ─────────────────────────
 def accounts():
     """返回 [{account, dataDir, hasKey, masterOk}]；无密钥的账号 hasKey=False。"""
@@ -54,16 +58,26 @@ def ensure_plain(acc, data_dir, master):
     dst = MIRROR / acc / "Data"
     dst.mkdir(parents=True, exist_ok=True, mode=0o700)
     changed = False
-    for db in sorted(data_dir.glob("*.db")):
-        if db.stat().st_size < wd.PAGE:
-            continue
-        out = dst / db.name
-        if out.exists() and out.stat().st_mtime >= db.stat().st_mtime:
-            continue
-        if db.read_bytes()[:16].startswith(b"SQLite format 3\x00"):
-            continue
-        plain = wd.decrypt_db(wd.wal_merged(db), master)
-        wd.write_private(out, plain)
+    todo = [db for db in sorted(data_dir.glob("*.db")) if db.stat().st_size >= wd.PAGE
+            and (not (dst / db.name).exists() or (dst / db.name).stat().st_mtime < db.stat().st_mtime)
+            and not db.read_bytes()[:16].startswith(b"SQLite format 3\x00")]
+    total_bytes = sum(db.stat().st_size for db in todo) or 1
+    done_bytes = [0]
+    done_list.clear()
+    for db in todo:
+        raw = wd.wal_merged(db)
+        n_all = len(raw) // wd.PAGE
+
+        def on_page(pages_done, _total, _db=db, _len=len(raw)):
+            if PROGRESS:
+                PROGRESS({"stage": "decrypt", "db": _db.name, "percent": round((done_bytes[0] + _len * pages_done / n_all) / total_bytes * 100, 1),
+                          "done": len(done_list), "total": len(todo)})
+        wd.DECRYPT_PROGRESS = on_page
+        plain = wd.decrypt_db(raw, master)
+        wd.DECRYPT_PROGRESS = None
+        done_bytes[0] += len(raw)
+        done_list.append(db.name)
+        wd.write_private(dst / db.name, plain)
         changed = True
     if changed:
         log(f"  [{acc}] 镜像已刷新 → {dst}")

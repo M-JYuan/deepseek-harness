@@ -199,8 +199,10 @@ export interface WecomKeyMissing {
 
 /** Progress frames of one collector run; `done` is always last. */
 export type CollectorEvent =
-  | { type: 'phase'; phase: 'launch' | 'scan' | 'export' | 'ingest'; total?: number }
+  | { type: 'phase'; phase: 'launch' | 'scan' | 'export' | 'ingest' | 'decrypt'; total?: number }
   | { type: 'progress'; percent: number; found: number; dbs: number; elapsed: number }
+  | { type: 'listProgress'; stage: 'wait' | 'dump' | 'decrypt'; percent: number; elapsed: number; detail: string; done: number; total: number }
+  | { type: 'conversations'; conversations: LocalConversation[] }
   | { type: 'conversation'; user: string; name: string; rows: number; added: number; updated: number; unchanged: number; rejected: number }
   | { type: 'skipped'; user: string; name: string; reason: string }
   | { type: 'done'; conversations: number; skipped: number; messages: number }
@@ -208,7 +210,7 @@ export type CollectorEvent =
 /** Scoped RPC signatures of the local collector. */
 export interface Collector {
   status(): Promise<CollectorStatus>
-  listLocal(accountId: string, source?: CollectorSource): Promise<LocalConversation[]>
+  listLocal(accountId: string, source: CollectorSource | undefined, signal: AbortSignal): AsyncIterable<CollectorEvent>
   acquireKeys(signal: AbortSignal): AsyncIterable<CollectorEvent>
   collectLocal(request: CollectRequest, signal: AbortSignal): AsyncIterable<CollectorEvent>
 }

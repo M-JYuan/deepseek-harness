@@ -64,7 +64,7 @@ export type WxchatCollectorRemote = {
   status: (signal?: AbortSignal) => Promise<RemoteResult<RemoteDecoded<CollectorStatus>>>
   listLocal: (
     accountId: string, source: Source | undefined, signal?: AbortSignal,
-  ) => Promise<RemoteResult<RemoteDecoded<LocalConversation[]>>>
+  ) => AsyncIterable<RemoteDecoded<CollectorEvent>>
   acquireKeys: (signal?: AbortSignal) => AsyncIterable<RemoteDecoded<CollectorEvent>>
   collectLocal: (request: CollectRequest, signal?: AbortSignal) => AsyncIterable<RemoteDecoded<CollectorEvent>>
 }
@@ -113,15 +113,17 @@ export interface MediaPreview {
 
 /** One progress line, translated at render time. */
 export interface CollectLogLine {
-  readonly key: 'collect.phaseLaunch' | 'collect.phaseScan' | 'collect.phaseExport' | 'collect.phaseIngest' | 'collect.logIngested' | 'collect.logSkipped' | 'collect.scanProgress'
+  readonly key: 'collect.phaseLaunch' | 'collect.phaseScan' | 'collect.phaseExport' | 'collect.phaseIngest' | 'collect.phaseDecrypt' | 'collect.phaseList'
+    | 'collect.logIngested' | 'collect.logSkipped' | 'collect.scanProgress' | 'collect.waitProgress' | 'collect.dumpProgress' | 'collect.decryptProgress'
   readonly vars?: Readonly<Record<string, unknown>> | undefined
 }
 
 /** Live progress of one local key acquisition or collection run. */
 export interface CollectProgress {
   readonly status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'
-  readonly phase: 'launch' | 'scan' | 'export' | 'ingest' | null
+  readonly phase: 'launch' | 'scan' | 'export' | 'ingest' | 'decrypt' | 'list' | null
   readonly scanPercent: number | null
+  readonly detail: string
   readonly total: number
   readonly done: number
   readonly skipped: number

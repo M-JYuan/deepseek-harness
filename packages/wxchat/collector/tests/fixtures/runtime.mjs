@@ -16,6 +16,7 @@ switch (args[0]) {
       wecom: { installed: true, running: 0, mirror: '/wm', accounts: [{ account: '1688000000000001', dataDir: '/w', hasKey: true, masterOk: true, error: '' }] } })
     break
   case 'list':
+    if (args.includes('--progress')) emit({ type: 'progress', stage: 'decrypt', percent: 25, db: 'message_0.db', done: 1, total: 4 })
     emit({ type: 'conversations', account, source, conversations: [
       { user: 'group@chatroom', name: '项目组', rows: 600, lastTime: 1750000000, kind: 'group', hidden: false },
       { user: 'peer', name: '', rows: 3, lastTime: 1750000100, kind: 'chat', hidden: true },

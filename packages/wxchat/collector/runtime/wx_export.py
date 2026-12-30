@@ -138,10 +138,32 @@ def cmd_keys(args):
     running = wxprobe.wechat_running()
     if running:
         fail(EXIT_RUNNING, "微信正在运行，请先完全退出微信（托盘图标也要退出）再获取密钥。", pids=running)
+    t0 = time.time()
+    last = [0.0]
+
+    def throttle(fn):
+        """每秒最多一帧的进度回调。"""
+        def wrapped(p):
+            now = time.time()
+            if now - last[0] < 1.0:
+                return
+            last[0] = now
+            fn(p)
+        return wrapped
+
+    def on_dump(p):
+        if p["stage"] == "wait":
+            emit({"type": "progress", "stage": "wait", "elapsed": round(time.time() - t0), "activity": p["activity"]})
+        else:
+            emit({"type": "progress", "stage": "dump", "percent": p.get("percent", 0.0), "pid": p.get("pid"),
+                  "comm": p.get("comm"), "index": p.get("index"), "count": p.get("count")})
+
     if args.progress:
-        emit({"type": "phase", "phase": "launch", "note": "dump"})
+        emit({"type": "phase", "phase": "launch"})
+        wxprobe.DUMP_PROGRESS = throttle(on_dump)
     with contextlib.redirect_stdout(sys.stderr):      # 探针的人类可读进度全部走 stderr
         rc = wxprobe.capture()
+    wxprobe.DUMP_PROGRESS = None
     if rc != 0:
         fail(EXIT_ENV, "无法启动微信或转储内存，详见日志。")
     if args.progress:
@@ -155,7 +177,7 @@ def cmd_keys(args):
         last[0] = now
         emit({"type": "progress", "percent": round(p["scanned"] / max(p["bytes"], 1) * 100, 1), "dump": p["done"] + 1, "dumps": p["dumps"],
               "found": p["found"], "dbs": p["dbs"], "elapsed": round(now - t0)})
-    wxprobe.PROGRESS = on_progress if args.progress else None
+    wxprobe.PROGRESS = throttle(on_progress) if args.progress else None
     with contextlib.redirect_stdout(sys.stderr):
         wxprobe.analyze()
     wxprobe.PROGRESS = None
@@ -188,7 +210,19 @@ def ensure_mirror(account):
         fail(EXIT_NO_KEYS, "没有任何消息库的密钥。请先获取密钥（需完全退出微信）。", coverage=cov)
     if not mirror_fresh(keys):
         log("刷新明文镜像…")
-        stats = wxmirror.build_mirror(keys)
+        last = [0.0]
+
+        def on_decrypt(p):
+            now = time.time()
+            if now - last[0] < 1.0:
+                return
+            last[0] = now
+            emit({"type": "progress", "stage": "decrypt", "percent": p["percent"], "db": p["db"], "done": p["done"], "total": p["total"]})
+        wxmirror.DECRYPT_PROGRESS = on_decrypt
+        try:
+            stats = wxmirror.build_mirror(keys)
+        finally:
+            wxmirror.DECRYPT_PROGRESS = None
         log(f"解密 {stats['dbs']} 个库，WAL 回放 {stats['wal_commits']} 次")
     if not (mirror_account_dir(account) / "message").is_dir():
         fail(EXIT_ENV, f"镜像中没有账号 {account} 的消息库。")
@@ -361,6 +395,7 @@ def cmd_collect(args):
 def wecom_ready(account):
     """返回 (data_dir, master, plain)；缺密钥/校验失败以结构化错误退出。"""
     import wxwork
+    wxwork.PROGRESS = lambda p: emit({"type": "progress", "stage": "decrypt", "percent": p["percent"], "db": p["db"], "done": p["done"], "total": p["total"]})
     accs = {a["account"]: a for a in wxwork.accounts()}
     if account not in accs:
         fail(EXIT_ENV, f"未找到企业微信账号 {account} 的本地数据")
@@ -370,7 +405,10 @@ def wecom_ready(account):
     if not entry["masterOk"]:
         fail(EXIT_NO_KEYS, f"企业微信账号 {account} 的主密钥与数据不匹配（{entry['error']}）", account=account)
     master, _ = wxwork.wd.resolve_master(account, os.environ.get("WXWORK_MASTER"), os.environ.get("WXWORK_MASTER_FILE"))
-    plain = wxwork.ensure_plain(account, Path(entry["dataDir"]), master)
+    try:
+        plain = wxwork.ensure_plain(account, Path(entry["dataDir"]), master)
+    finally:
+        wxwork.PROGRESS = None
     return Path(entry["dataDir"]), master, plain
 
 
@@ -427,6 +465,7 @@ def main(argv):
     l = sub.add_parser("list")
     l.add_argument("--account", required=True)
     l.add_argument("--source", choices=("wechat", "wecom"), default="wechat")
+    l.add_argument("--progress", action="store_true")
     c = sub.add_parser("collect")
     c.add_argument("--account", required=True)
     c.add_argument("--source", choices=("wechat", "wecom"), default="wechat")

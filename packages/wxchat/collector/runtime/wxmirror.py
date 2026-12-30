@@ -63,10 +63,16 @@ def decrypt_page(pg, key, page_no):
     off = 16 if page_no == 1 else 0
     return (HEADER if page_no == 1 else b"") + aes.decrypt_cbc(key, pg[IV_OFF:IV_OFF + 16], pg[off:IV_OFF]) + bytes(80)
 
-def decrypt_db(raw, key):
+DECRYPT_PROGRESS = None   # 可选回调：build_mirror 解密期间调用，参数为进度字典
+
+
+def decrypt_db(raw, key, on_page=None):
     out = bytearray()
-    for i in range(len(raw) // PAGE):
+    n = len(raw) // PAGE
+    for i in range(n):
         out += decrypt_page(raw[i * PAGE:(i + 1) * PAGE], key, i + 1)
+        if on_page and (i & 0x3F) == 0x3F:
+            on_page(i + 1, n)
     return out
 
 def replay_wal(db, wal, key):
@@ -107,6 +113,17 @@ def build_mirror(keys):
         for entry in root.iterdir():
             if entry.name == "all_users":
                 hardlink_tree(entry, mirror_xwf / "all_users")
+    keyed = {k[1] for k in keys.values()}
+    todo = []
+    for acc in account_dirs:
+        for src in (acc / "db_storage").rglob("*.db"):
+            if src.stat().st_size < PAGE:
+                continue
+            if src.read_bytes()[:16] != HEADER and src.relative_to(acc / "db_storage").as_posix() in keyed:
+                todo.append(src)
+    total_bytes = sum(src.stat().st_size for src in todo) or 1
+    done_count = [0]
+    done_bytes = [0]
     for acc in account_dirs:
         macc = mirror_xwf / acc.name
         macc.mkdir(exist_ok=True)
@@ -135,7 +152,17 @@ def build_mirror(keys):
                     continue
                 try:
                     key = bytes.fromhex(keys[salt_hex][0])
-                    db = decrypt_db(read_snapshot(src), key)
+                    raw = read_snapshot(src)
+                    db_len = len(raw)
+
+                    def on_page(pages_done, pages_total, _rel=str(rel).replace("db_storage/", "", 1), _db=db_len):
+                        if DECRYPT_PROGRESS:
+                            DECRYPT_PROGRESS({"stage": "decrypt", "db": _rel,
+                                              "percent": round((done_bytes[0] + _db * pages_done / pages_total) / total_bytes * 100, 1),
+                                              "done": done_count[0], "total": len(todo)})
+                    db = decrypt_db(raw, key, on_page)
+                    done_bytes[0] += db_len
+                    done_count[0] += 1
                     wal = src.with_name(src.name + "-wal")
                     if wal.exists():
                         stats["wal_commits"] += replay_wal(db, read_snapshot(wal), key)

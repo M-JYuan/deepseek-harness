@@ -162,7 +162,7 @@ export class PythonRuntime {
           const frame = JSON.parse(line) as Frame
           if (frame.type === 'done' || frame.type === 'status' || frame.type === 'conversations') final = frame
           else if (frame.type !== 'error' && frame.type !== 'progress') events.push(frame)
-          if (frame.type !== 'error') await onEvent(frame)   // error 帧以 RemoteError 形式抛出，不进入事件流
+          if (frame.type !== 'error' && frame.type !== 'conversations') await onEvent(frame)   // error 以 RemoteError 抛出；conversations 作为返回值
         } catch (error) {
           stderr.push(`${line}\n`)
           const normalized = error instanceof Error ? error : /* plain-error: wrapped in a RemoteError below */ new Error(String(error))
@@ -208,14 +208,18 @@ export class PythonRuntime {
   }
 
   /**
-   * Local conversations of one account; decrypts the mirror on first use.
+   * Local conversations of one account; decrypts the mirror on first use and reports progress meanwhile.
    * @param accountId - Local account directory name.
    * @param source - Personal WeChat or WeCom.
    * @param signal - Caller cancellation.
+   * @param onEvent - Receives each progress frame in arrival order.
    * @returns Threads ordered by latest activity.
    */
-  async list(accountId: string, source: CollectorSource, signal: AbortSignal): Promise<LocalConversation[]> {
-    const { final } = await this.run(['list', '--account', accountId, '--source', source], signal, Math.max(this.config.statusTimeoutMs, 300_000), async () => {})
+  async list(
+    accountId: string, source: CollectorSource, signal: AbortSignal, onEvent: (event: RuntimeEvent) => Promise<void>,
+  ): Promise<LocalConversation[]> {
+    const timeoutMs = Math.max(this.config.statusTimeoutMs, 1_800_000)
+    const { final } = await this.run(['list', '--account', accountId, '--source', source, '--progress'], signal, timeoutMs, decoded(onEvent))
     if (final.type !== 'conversations') throw new RemoteError('wxchat-collector/failed', 'Unexpected runtime answer.', {})
     return parseConversations(final)
   }
