@@ -89,6 +89,14 @@ function wechatLabel(collector: CollectorStatus, t: TranslateNS<'wxchat.workbenc
   return t('collect.wechatClosed')
 }
 
+/** One-line summary shown in the banner after a run finishes. */
+function finishedTitle(progress: CollectProgress, t: TranslateNS<'wxchat.workbench'>): string {
+  if (progress.status === 'cancelled') return t('collect.cancelled')
+  if (progress.phase === 'list' || progress.log[0]?.key === 'collect.phaseList') return t('collect.listDone')
+  if (progress.exportDir !== null) return t('collect.exportDone', { dir: progress.exportDir })
+  return t('collect.done', { conversations: progress.done, messages: progress.messages, added: progress.added, updated: progress.updated, skipped: progress.skipped })
+}
+
 function progressTitle(progress: CollectProgress, errorText: (code: string | undefined) => string, t: TranslateNS<'wxchat.workbench'>): string {
   if (progress.status === 'running') {
     if (progress.phase === 'launch') return t('collect.phaseLaunch')
@@ -174,6 +182,14 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
   const toggleMedia = useCallback((event: { target: { checked: boolean } }) => { onWithMedia(event.target.checked) }, [onWithMedia])
   void rest
 
+  const finished = progress.status === 'done' || progress.status === 'cancelled'
+  const { onDismiss } = props
+  useEffect(() => {
+    if (!finished) return undefined
+    const timer = setTimeout(() => { onDismiss() }, 6000)
+    return () => { clearTimeout(timer) }
+  }, [finished, onDismiss])
+
   return (
     <>
       {running && (
@@ -182,7 +198,13 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
         </div>
       )}
       <div className={css.collectLayout}>
-        {progress.status !== 'idle' && (
+        {finished && (
+          <div className={clsx(css.noticeBar, progress.status === 'done' ? css.noticeSuccess : css.noticeWarning)} role="status">
+            <span>{finishedTitle(progress, t)}</span>
+            <button type="button" className={css.microButton} onClick={onDismiss}>{t('notice.dismiss')}</button>
+          </div>
+        )}
+        {progress.status === 'running' || progress.status === 'error' ? (
           <section className={clsx(css.card, css.collectProgressCard)} aria-live="polite">
             <div className={css.cardTitle}>
               <span>{progressTitle(progress, errorText, t)}</span>
@@ -198,7 +220,7 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
               <div className={css.kpiBox}><span className={css.kpiLabel}>{t('collect.metricSkipped')}</span><span className={css.kpiValue}>{progress.skipped}</span></div>
             </div>
             {progress.log.length > 0 && (
-              <pre className={css.collectLog}>
+              <pre className={clsx(css.collectLog, css.collectLogRunning)}>
                 {progress.log.map((line) => {
                   const vars = { ...line.vars }
                   if (line.key === 'collect.waitProgress') vars.activity = vars.activity ? t('collect.waitActivity') : ''
@@ -213,10 +235,10 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
             )}
             <div className={css.rowActions}>
               {running && <Button variant="outline" size="sm" onClick={props.onCancel}>{t('collect.cancel')}</Button>}
-              {!running && <Button variant="ghost" size="sm" onClick={props.onDismiss}>{t('collect.dismiss')}</Button>}
+              {!running && <Button variant="ghost" size="sm" onClick={onDismiss}>{t('collect.dismiss')}</Button>}
             </div>
           </section>
-        )}
+        ) : null}
         <section className={css.card} aria-live="polite">
           <div className={css.cardTitle}>
             <span>{t('collect.statusTitle')}</span>

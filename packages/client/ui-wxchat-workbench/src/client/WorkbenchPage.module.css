@@ -1117,3 +1117,7 @@
   background: linear-gradient(90deg, var(--wxchat-accent), var(--wxchat-emerald));
   transition: width 400ms ease;
 }
+
+.collectLogRunning {
+  max-height: 96px;
+}
