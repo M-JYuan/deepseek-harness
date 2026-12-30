@@ -18,8 +18,11 @@
   en: 2cc626f0f066d162
   zh: f6dcc6b782dd9b16
 /deepseek-ai-dsh-wxchat-collector/remote-methods:
-  en: 0f70d02ad04de1b1
-  zh: 3bf4b0cd33aaecea
+  en: f04a4848fae67025
+  zh: 4bd9a1aad6be7eca
+/deepseek-ai-dsh-wxchat-collector/wecom:
+  en: cda87a68f1c9077a
+  zh: 2f03f89dea81f2f5
 /deepseek-ai-dsh-wxchat-collector/runtime-protocol:
   en: 780b482c2120c6b0
   zh: 5d7848d219337acf
@@ -39,8 +42,8 @@
   en: 3f0baae3e34b4994
   zh: c74f4868705ee2ff
 /deepseek-ai-dsh-wxchat-collector/known-limitations-and-deferred-work:
-  en: 8d3d4ca29eb16300
-  zh: 6ba30f158fb45f5c
+  en: 8aad83ef22ceb099
+  zh: 64aaeb4b7c75fde3
 /deepseek-ai-dsh-wxchat-collector/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: cdd2a143b725accd

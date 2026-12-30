@@ -7,8 +7,8 @@
 子命令：
   status                                    环境、微信安装/运行状态、账号、密钥覆盖、镜像、wxkit
   keys [--progress]                         抓取数据库密钥（要求微信已完全退出；会临时启动微信，扫码或自动登录）
-  list   --account <id>                     列出该账号本地会话（消息数、最近时间、类型、昵称）
-  collect --account <id> (--all | --conversations a,b) --out <dir> [--progress]
+  list   --account <id> [--source wechat|wecom]   列出该账号本地会话（消息数、最近时间、类型、昵称）
+  collect --account <id> [--source wechat|wecom] --conversations a,b --out <dir> [--progress]
                                             刷新镜像 → wxkit 导出 JSONL → 转为工作台行 → 每个会话一个分片文件
 
 环境变量：WX_EXPORT_HOME 工作目录（密钥、转储、报告、镜像；默认脚本目录）· WXKIT_BIN wxkit 路径 · WX_EXPORT_MIRROR 镜像目录
@@ -98,6 +98,24 @@ def key_coverage():
             "missing": [d["rel"] for d in dbs if d["salt"].hex() not in keys]}
 
 
+def wecom_status():
+    """企业微信：已安装、账号列表及各自主密钥状态。"""
+    import wxwork
+    installed = any(Path(p).exists() for p in ("/opt/deepin-wine6-stable", "/usr/bin/deepin-wine", "/opt/apps/com.qq.weixin.work.deepin")) \
+        or shutil.which("wxwork") is not None or bool(wd_roots())
+    try:
+        accs = wxwork.accounts()
+    except Exception as e:  # noqa: BLE001
+        accs = []
+        log(f"wecom status 失败: {type(e).__name__}: {e}")
+    return {"installed": installed or bool(accs), "running": 0, "accounts": accs, "mirror": str(wxwork.MIRROR)}
+
+
+def wd_roots():
+    import wxwork_decrypt as wd
+    return [str(r) for r in wd.default_wxwork_roots() if Path(r).is_dir()]
+
+
 def cmd_status(args):
     running = wxprobe.wechat_running() if wechat_installed() else []
     result({
@@ -109,6 +127,7 @@ def cmd_status(args):
         "keys": key_coverage(),
         "wxkit": find_wxkit(),
         "home": str(wxprobe.HOME), "mirror": str(wxmirror.MIRROR_ROOT),
+        "wecom": wecom_status(),
     })
 
 
@@ -243,6 +262,8 @@ def list_conversations(account, wxkit):
 
 
 def cmd_list(args):
+    if args.source == "wecom":
+        return wecom_list(args.account)
     ensure_mirror(args.account)
     convs = list_conversations(args.account, (find_wxkit() or {}).get("path"))
     result({"type": "conversations", "account": args.account, "conversations": convs})
@@ -303,6 +324,8 @@ def export_one(wxkit, account, conv, out_dir, seq):
 
 
 def cmd_collect(args):
+    if args.source == "wecom":
+        return wecom_collect(args)
     wxkit = find_wxkit()
     if not wxkit:
         fail(EXIT_WXKIT, "找不到 wxkit。请安装 https://github.com/liusheng22/wxkit 并加入 PATH，或在插件配置里设置 wxkitBin。")
@@ -334,6 +357,67 @@ def cmd_collect(args):
             "outDir": str(out_dir)})
 
 
+# ───────────────────────── 企业微信 ─────────────────────────
+def wecom_ready(account):
+    """返回 (data_dir, master, plain)；缺密钥/校验失败以结构化错误退出。"""
+    import wxwork
+    accs = {a["account"]: a for a in wxwork.accounts()}
+    if account not in accs:
+        fail(EXIT_ENV, f"未找到企业微信账号 {account} 的本地数据")
+    entry = accs[account]
+    if not entry["hasKey"]:
+        fail(EXIT_NO_KEYS, f"企业微信账号 {account} 没有主密钥。请把 32 位十六进制主密钥保存到 {Path.home() / '.config/wxwork-export' / f'{account}.key'}（权限 0600）", account=account)
+    if not entry["masterOk"]:
+        fail(EXIT_NO_KEYS, f"企业微信账号 {account} 的主密钥与数据不匹配（{entry['error']}）", account=account)
+    master, _ = wxwork.wd.resolve_master(account, os.environ.get("WXWORK_MASTER"), os.environ.get("WXWORK_MASTER_FILE"))
+    plain = wxwork.ensure_plain(account, Path(entry["dataDir"]), master)
+    return Path(entry["dataDir"]), master, plain
+
+
+def wecom_list(account):
+    import wxwork
+    _data, _master, plain = wecom_ready(account)
+    convs = wxwork.list_conversations(plain, account)
+    result({"type": "conversations", "account": account, "conversations": convs})
+
+
+def wecom_collect(args):
+    """顺序导出所选会话；与个人微信一致的事件流。"""
+    import wxwork
+    _data, _master, plain = wecom_ready(args.account)
+    convs = wxwork.list_conversations(plain, args.account)
+    if args.conversations:
+        want = set(args.conversations.split(","))
+        convs = [c for c in convs if c["user"] in want]
+    if args.progress:
+        emit({"type": "phase", "phase": "export", "total": len(convs)})
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    done = skipped = messages = 0
+    for i, c in enumerate(convs):
+        dst = out_dir / f"{i + 1:05d}.jsonl"
+        try:
+            written, _skip = wxwork.export_conversation(plain, args.account, c, dst)
+        except Exception as e:  # noqa: BLE001
+            written, _skip = 0, 0
+            if args.progress:
+                emit({"type": "skipped", "user": c["user"], "name": c["name"], "reason": f"{type(e).__name__}: {e}"[:160]})
+            skipped += 1
+            dst.unlink(missing_ok=True)
+            continue
+        if written == 0:
+            dst.unlink(missing_ok=True)
+            skipped += 1
+            if args.progress:
+                emit({"type": "skipped", "user": c["user"], "name": c["name"], "reason": "没有可导入的消息"})
+            continue
+        done += 1
+        messages += written
+        if args.progress:
+            emit({"type": "conversation", "user": c["user"], "name": c["name"], "rows": written, "file": str(dst), "sourceRows": c["rows"]})
+    result({"type": "done", "account": args.account, "conversations": done, "skipped": skipped, "messages": messages, "outDir": str(out_dir)})
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="wx_export.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -342,8 +426,10 @@ def main(argv):
     k.add_argument("--progress", action="store_true")
     l = sub.add_parser("list")
     l.add_argument("--account", required=True)
+    l.add_argument("--source", choices=("wechat", "wecom"), default="wechat")
     c = sub.add_parser("collect")
     c.add_argument("--account", required=True)
+    c.add_argument("--source", choices=("wechat", "wecom"), default="wechat")
     c.add_argument("--conversations", help="逗号分隔的用户名；省略即全部")
     c.add_argument("--out", required=True)
     c.add_argument("--progress", action="store_true")

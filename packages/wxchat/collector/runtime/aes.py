@@ -23,6 +23,10 @@ def _load_libcrypto():
         lib.EVP_DecryptUpdate.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int]
         lib.EVP_CIPHER_CTX_free.argtypes = [ctypes.c_void_p]
         lib.EVP_CIPHER_CTX_set_padding.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        lib.EVP_EncryptInit_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+        lib.EVP_EncryptUpdate.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int]
+        lib.EVP_aes_128_ecb.restype = ctypes.c_void_p
+        lib.EVP_aes_128_cbc.restype = ctypes.c_void_p
         lib.EVP_aes_256_cbc.restype = ctypes.c_void_p
         _lib = lib
         return lib
@@ -50,3 +54,55 @@ def decrypt_cbc(key: bytes, iv: bytes, data: bytes) -> bytes:
         return out.raw[:n1.value]
     finally:
         lib.EVP_CIPHER_CTX_free(ctx)
+
+
+def _crypt_ecb(key: bytes, blk: bytes, encrypt: bool) -> bytes:
+    if len(blk) % 16:
+        raise ValueError("AES-ECB 数据长度必须是 16 的倍数")
+    if _HAVE_CRYPTOGRAPHY:
+        c = Cipher(algorithms.AES(key), modes.ECB())
+        op = c.encryptor() if encrypt else c.decryptor()
+        return op.update(blk) + op.finalize()
+    lib = _load_libcrypto()
+    ctx = lib.EVP_CIPHER_CTX_new()
+    if not ctx:
+        raise RuntimeError("EVP_CIPHER_CTX_new 失败")
+    try:
+        init = lib.EVP_EncryptInit_ex if encrypt else lib.EVP_DecryptInit_ex
+        update = lib.EVP_EncryptUpdate if encrypt else lib.EVP_DecryptUpdate
+        if init(ctx, lib.EVP_aes_128_ecb(), None, key, None) != 1:
+            raise RuntimeError("EVP_*Init_ex(ecb) 失败")
+        lib.EVP_CIPHER_CTX_set_padding(ctx, 0)
+        out = ctypes.create_string_buffer(len(blk) + 16)
+        n = ctypes.c_int(0)
+        if update(ctx, out, ctypes.byref(n), blk, len(blk)) != 1:
+            raise RuntimeError("EVP_*Update(ecb) 失败")
+        return out.raw[:n.value]
+    finally:
+        lib.EVP_CIPHER_CTX_free(ctx)
+
+
+def encrypt_ecb(key: bytes, blk: bytes) -> bytes:
+    """AES-128-ECB 单块加密（NoPadding）。"""
+    return _crypt_ecb(key, blk, True)
+
+
+def decrypt_ecb(key: bytes, blk: bytes) -> bytes:
+    """AES-128-ECB 单块解密（NoPadding）。"""
+    return _crypt_ecb(key, blk, False)
+
+
+def encrypt_cbc(key: bytes, iv: bytes, data: bytes) -> bytes:
+    """AES-CBC 加密（NoPadding）；仅供自检合成数据用。"""
+    if _HAVE_CRYPTOGRAPHY:
+        e = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
+        return e.update(data) + e.finalize()
+    lib = _load_libcrypto()
+    lib.EVP_CIPHER_CTX_set_padding(lib.EVP_CIPHER_CTX_new(), 0)  # 触发一次加载，确保 argtypes 已设
+    out = b""
+    prev = iv
+    for i in range(0, len(data), 16):
+        blk = bytes(a ^ b for a, b in zip(data[i:i + 16], prev))
+        prev = _crypt_ecb(key, blk, True)
+        out += prev
+    return out

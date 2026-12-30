@@ -150,6 +150,15 @@ export interface ConversationAnalysis {
   items: ActionItem[]
 }
 
+/** One local WeCom account and whether its master key is available and valid. */
+export interface WecomAccount {
+  account: string
+  dataDir: string
+  hasKey: boolean
+  masterOk: boolean
+  error: string
+}
+
 /** Environment facts of the local collector; counts and paths, never content or keys. */
 export interface CollectorStatus {
   python: string
@@ -160,6 +169,7 @@ export interface CollectorStatus {
   wxkit: { path: string; version: string } | null
   home: string
   mirror: string
+  wecom: { installed: boolean; running: number; accounts: WecomAccount[]; mirror: string }
 }
 
 /** One local conversation the collector can export. */
@@ -172,10 +182,19 @@ export interface LocalConversation {
   hidden: boolean
 }
 
+/** Which local client a collector call addresses. */
+export type CollectorSource = Source
+
 /** Scope of one collection run; an empty `conversations` list selects every local thread. */
 export interface CollectRequest {
   accountId: string
   conversations: readonly string[]
+  source?: Source | undefined
+}
+
+/** The current WeCom account has no usable master key; the key file is named in the message. */
+export interface WecomKeyMissing {
+  account: string
 }
 
 /** Progress frames of one collector run; `done` is always last. */
@@ -189,7 +208,7 @@ export type CollectorEvent =
 /** Scoped RPC signatures of the local collector. */
 export interface Collector {
   status(): Promise<CollectorStatus>
-  listLocal(accountId: string): Promise<LocalConversation[]>
+  listLocal(accountId: string, source?: CollectorSource): Promise<LocalConversation[]>
   acquireKeys(signal: AbortSignal): AsyncIterable<CollectorEvent>
   collectLocal(request: CollectRequest, signal: AbortSignal): AsyncIterable<CollectorEvent>
 }

@@ -39,7 +39,7 @@ async function fixture(env: NodeJS.ProcessEnv = {}, options: { missingWorkDir?: 
 
 const signal = (): AbortSignal => new AbortController().signal
 
-async function collect(remote: typeof Collector.prototype, request: { accountId: string; conversations: readonly string[] }) {
+async function collect(remote: typeof Collector.prototype, request: { accountId: string; conversations: readonly string[]; source?: 'wechat' | 'wecom' }) {
   const frames: unknown[] = []
   for await (const frame of remote.collectLocal(request, signal())) frames.push(frame)
   return frames
@@ -49,7 +49,7 @@ it('refuses non-owner callers on every method', async () => {
   const { guest, dispose } = await fixture()
   try {
     await expect(guest.status(signal())).rejects.toMatchObject({ code: 'wxchat-collector/owner-required' })
-    await expect(guest.listLocal('wxid_fixture', signal())).rejects.toMatchObject({ code: 'wxchat-collector/owner-required' })
+    await expect(guest.listLocal('wxid_fixture', undefined, signal())).rejects.toMatchObject({ code: 'wxchat-collector/owner-required' })
     await expect(collect(guest, { accountId: 'wxid_fixture', conversations: [] })).rejects.toMatchObject({ code: 'wxchat-collector/owner-required' })
   } finally { await dispose() }
 })
@@ -57,9 +57,22 @@ it('refuses non-owner callers on every method', async () => {
 it('reports environment facts and local threads through the runtime', async () => {
   const { owner, dispose } = await fixture({ FIXTURE_RUNNING: '2' })
   try {
-    expect(await owner.status(signal())).toMatchObject({ python: '3.12.0', wechat: { running: 2 }, keys: { messageKeyed: 1 }, wxkit: { version: 'wxkit 0.10.1' } })
-    expect(await owner.listLocal('wxid_fixture', signal())).toMatchObject([{ user: 'group@chatroom', rows: 600 }, { user: 'peer', hidden: true }])
-    await expect(owner.listLocal('', signal())).rejects.toMatchObject({ code: 'gateway/bad-request' })
+    expect(await owner.status(signal())).toMatchObject({ python: '3.12.0', wechat: { running: 2 }, keys: { messageKeyed: 1 }, wxkit: { version: 'wxkit 0.10.1' },
+      wecom: { installed: true, accounts: [{ account: '1688000000000001', masterOk: true }] } })
+    expect(await owner.listLocal('wxid_fixture', undefined, signal())).toMatchObject([{ user: 'group@chatroom', rows: 600 }, { user: 'peer', hidden: true }])
+    await expect(owner.listLocal('', 'wechat', signal())).rejects.toMatchObject({ code: 'gateway/bad-request' })
+  } finally { await dispose() }
+})
+
+it('passes the source to the runtime and ingests WeCom shards under the wecom source', async () => {
+  const { owner, hub, dispose } = await fixture()
+  try {
+    expect(await owner.listLocal('1688000000000001', 'wecom', signal())).toMatchObject([{ user: 'group@chatroom', rows: 600 }, { user: 'peer' }])
+    const frames = await collect(owner, { accountId: '1688000000000001', conversations: ['peer'], source: 'wecom' })
+    expect(frames).toMatchObject([{ type: 'phase', phase: 'export' }, { type: 'conversation', user: 'peer', added: 3 }, { type: 'done', messages: 3 }])
+    expect(hub.archive.conversations({ source: 'wecom', accountId: '1688000000000001' })).toHaveLength(1)
+    expect(hub.archive.conversations({ source: 'wechat' })).toHaveLength(0)
+    await expect(owner.listLocal('1688000000000001', 'wecom', signal())).resolves.toHaveLength(2)
   } finally { await dispose() }
 })
 

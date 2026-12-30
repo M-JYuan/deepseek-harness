@@ -22,6 +22,7 @@ import type {
   Source,
   TypeStat,
   Upload,
+  WecomAccount,
   Workbench,
 } from '@deepseek-ai/dsh-wxchat-core/types'
 
@@ -47,6 +48,7 @@ export type {
   Source,
   TypeStat,
   Upload,
+  WecomAccount,
   Workbench,
 }
 
@@ -60,7 +62,9 @@ export type WxchatRemote = {
 /** Remote face matching the generated `wxchatCollector` namespace; stream methods stay async-iterable. */
 export type WxchatCollectorRemote = {
   status: (signal?: AbortSignal) => Promise<RemoteResult<RemoteDecoded<CollectorStatus>>>
-  listLocal: (accountId: string, signal?: AbortSignal) => Promise<RemoteResult<RemoteDecoded<LocalConversation[]>>>
+  listLocal: (
+    accountId: string, source: Source | undefined, signal?: AbortSignal,
+  ) => Promise<RemoteResult<RemoteDecoded<LocalConversation[]>>>
   acquireKeys: (signal?: AbortSignal) => AsyncIterable<RemoteDecoded<CollectorEvent>>
   collectLocal: (request: CollectRequest, signal?: AbortSignal) => AsyncIterable<RemoteDecoded<CollectorEvent>>
 }
@@ -181,6 +185,7 @@ export interface WorkbenchState {
   readonly lastScheduleId: string | null
   readonly collectorStatus: 'idle' | 'loading' | 'ready' | 'error'
   readonly collector: CollectorStatus | null
+  readonly collectSource: Source
   readonly collectorError?: string | undefined
   readonly localStatus: 'idle' | 'loading' | 'ready' | 'error'
   readonly localAccount: string | null

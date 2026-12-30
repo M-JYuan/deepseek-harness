@@ -15,6 +15,7 @@ import type {
   CollectLogLine,
   CollectProgress,
   CollectorEvent,
+  CollectorStatus,
   Conversation,
   DigestPreset,
   EvidencePin,
@@ -107,6 +108,7 @@ function initialState(): WorkbenchState {
     lastScheduleId: null,
     collectorStatus: 'idle',
     collector: null,
+    collectSource: 'wechat',
     localStatus: 'idle',
     localAccount: null,
     localConversations: [],
@@ -939,18 +941,47 @@ export class WorkbenchController {
       return
     }
     this.patch({ collectorStatus: 'ready', collector: result.value, collectorError: undefined,
-      localAccount: this.state.localAccount ?? result.value.accounts[0]?.wxid ?? null })
+      localAccount: this.state.localAccount ?? this.firstAccount(result.value, this.state.collectSource) })
+  }
+
+  /** Default local account of a source in a status value: the first WeCom account with a usable key, else the first. */
+  private firstAccount(collector: CollectorStatus | null, source: Source): string | null {
+    if (collector === null) return null
+    if (source === 'wecom') return collector.wecom.accounts.find(acc => acc.masterOk)?.account ?? collector.wecom.accounts[0]?.account ?? null
+    return collector.accounts[0]?.wxid ?? null
+  }
+
+  /**
+   * Switch the local account whose threads are listed; resets the thread list.
+   * @param accountId - Local account id.
+   */
+  setLocalAccount(accountId: string): void {
+    if (accountId === this.state.localAccount) return
+    this.localReq++
+    this.patch({ localAccount: accountId, localStatus: 'idle', localConversations: [], localSelected: [], localQuery: '', localError: undefined })
+  }
+
+  /**
+   * Switch between personal WeChat and WeCom as the collection source; resets the thread list.
+   * @param source - Source to collect from.
+   */
+  setCollectSource(source: Source): void {
+    if (source === this.state.collectSource) return
+    this.localReq++
+    this.patch({ collectSource: source, localStatus: 'idle', localConversations: [], localSelected: [], localQuery: '',
+      localAccount: this.firstAccount(this.state.collector, source), localError: undefined })
   }
 
   /**
    * List exportable local threads of one local account.
    * @param accountId - Local account directory name; defaults to the active local account.
+   * @param source - Source; defaults to the active source.
    */
-  async loadLocalConversations(accountId: string = this.state.localAccount ?? ''): Promise<void> {
+  async loadLocalConversations(accountId: string = this.state.localAccount ?? '', source: Source = this.state.collectSource): Promise<void> {
     if (!accountId) return
     const req = ++this.localReq
     this.patch({ localStatus: 'loading', localAccount: accountId, localError: undefined })
-    const result = await settle(() => this.collector.listLocal(accountId))
+    const result = await settle(() => this.collector.listLocal(accountId, source))
     if (this.disposed || req !== this.localReq) return
     if (result === undefined || !result.ok) {
       this.patch({ localStatus: 'error', localError: errorText(result, 'Local conversations unavailable') })
@@ -1066,8 +1097,8 @@ export class WorkbenchController {
    * @param users - Thread usernames.
    * @returns The final progress snapshot.
    */
-  collectLocal(accountId: string, users: readonly string[]): Promise<CollectProgress> {
-    return this.runCollect(signal => this.collector.collectLocal({ accountId, conversations: users }, signal))
+  collectLocal(accountId: string, users: readonly string[], source: Source = this.state.collectSource): Promise<CollectProgress> {
+    return this.runCollect(signal => this.collector.collectLocal({ accountId, conversations: users, source }, signal))
   }
 
   /** Abort the active key acquisition or collection. */

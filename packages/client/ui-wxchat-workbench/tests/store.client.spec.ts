@@ -4,7 +4,7 @@ import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type {} from '@deepseek-ai/dsh-wxchat-collector/types'
 import { buildReferenceDraft, isDeepLinkedSessionUrl, splitHighlightSegments, WXCHAT_TOOL_NAMES } from '../src/client/draft.ts'
 import { WorkbenchController } from '../src/client/store.ts'
-import type { Conversation, Digest, Message, Overview, WxchatCollectorRemote, WxchatRemote } from '../src/client/types.ts'
+import type { Conversation, Digest, Message, Overview, Source, WxchatCollectorRemote, WxchatRemote } from '../src/client/types.ts'
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
 const WAV_BYTES = new Uint8Array([
@@ -87,8 +87,9 @@ const analysis = {
 function fakeCollector(overrides: Partial<WxchatCollectorRemote> = {}): WxchatCollectorRemote {
   return {
     status: vi.fn(async () => ({ ok: true as const, value: { python: '3.12.0', platform: 'linux', wechat: { installed: true, running: 1 }, accounts: [{ wxid: 'wxid_local', dataDir: '/x' }],
-      keys: { databases: 3, keyed: 2, messageDatabases: 1, messageKeyed: 1, missing: ['migrate/x.db'] }, wxkit: { path: '/usr/bin/wxkit', version: 'wxkit 0.10.1' }, home: '/h', mirror: '/m' } })),
-    listLocal: vi.fn(async () => ({ ok: true as const, value: [
+      keys: { databases: 3, keyed: 2, messageDatabases: 1, messageKeyed: 1, missing: ['migrate/x.db'] }, wxkit: { path: '/usr/bin/wxkit', version: 'wxkit 0.10.1' }, home: '/h', mirror: '/m',
+      wecom: { installed: true, running: 0, mirror: '/wm', accounts: [{ account: '1688000000000001', dataDir: '/w', hasKey: true, masterOk: true, error: '' }] } } })),
+    listLocal: vi.fn(async (_accountId: string, _source: Source | undefined) => ({ ok: true as const, value: [
       { user: 'group@chatroom', name: '项目组', rows: 600, lastTime: 1750000000, kind: 'group' as const, hidden: false },
       { user: 'peer', name: '', rows: 3, lastTime: 1750000100, kind: 'chat' as const, hidden: true },
     ] })),
@@ -442,8 +443,13 @@ describe('workbench helpers and controller', () => {
     try {
       await ctrl.loadCollectorStatus()
       expect(ctrl.store.getSnapshot()).toMatchObject({ collectorStatus: 'ready', localAccount: 'wxid_local', collector: { wechat: { running: 1 } } })
+      ctrl.setCollectSource('wecom')
+      expect(ctrl.store.getSnapshot()).toMatchObject({ collectSource: 'wecom', localAccount: '1688000000000001', localConversations: [] })
       await ctrl.loadLocalConversations()
-      expect(collector.listLocal).toHaveBeenCalledWith('wxid_local')
+      expect(collector.listLocal).toHaveBeenLastCalledWith('1688000000000001', 'wecom')
+      ctrl.setCollectSource('wechat')
+      await ctrl.loadLocalConversations()
+      expect(collector.listLocal).toHaveBeenCalledWith('wxid_local', 'wechat')
       expect(ctrl.store.getSnapshot().localStatus).toBe('ready')
       expect(ctrl.store.getSnapshot().localConversations[0]).toMatchObject({ user: 'group@chatroom', rows: 600 })
       ctrl.toggleLocal('group@chatroom')
@@ -461,7 +467,7 @@ describe('workbench helpers and controller', () => {
     const ctrl = new WorkbenchController(remote, collector)
     try {
       const final = await ctrl.collectLocal('wxid_local', ['group@chatroom'])
-      expect(collector.collectLocal).toHaveBeenCalledWith({ accountId: 'wxid_local', conversations: ['group@chatroom'] }, expect.any(AbortSignal))
+      expect(collector.collectLocal).toHaveBeenCalledWith({ accountId: 'wxid_local', conversations: ['group@chatroom'], source: 'wechat' }, expect.any(AbortSignal))
       expect(final).toMatchObject({ status: 'done', done: 1, skipped: 1, messages: 600, added: 590, unchanged: 10 })
       expect(final.log.map(line => line.key)).toEqual(['collect.phaseExport', 'collect.logIngested', 'collect.logSkipped'])
       expect(remote.overview).toHaveBeenCalled()

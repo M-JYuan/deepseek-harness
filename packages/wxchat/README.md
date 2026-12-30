@@ -29,7 +29,7 @@ Run `corepack pnpm install` and `corepack pnpm run build:artifacts` at the repos
 
 ### Collect local WeChat automatically (recommended)
 
-1. Open the "Local collection" tab. It shows the Python runtime, WeChat installation and process state, database key coverage and the wxkit version.
+1. Open the "Local collection" tab. It shows the Python runtime, WeChat installation and process state, database key coverage and the wxkit version. The "Source" switch selects personal WeChat or WeCom; WeCom lists each account's master-key state and names the key file to create when one is missing.
 2. Without keys, quit WeChat completely (including the tray icon) and click "Acquire keys": the plugin launches WeChat temporarily, waits for a QR scan or automatic login, dumps memory once the chat list appears, verifies and saves the keys, then closes WeChat. Keys stay in `$DSH_HOME/wxchat/collector/`.
 3. Click "List threads", pick the threads to collect (or "Collect all"). Exported threads are written into the archive directly with per-thread progress; collecting a thread again only updates changed messages.
 4. Select a thread in "Conversations" and click "Analyze" to see participants, types, per-day and per-hour distribution and the last week of candidate follow-ups; with AI consent enabled, one click produces the prompt that asks the model to analyze it.

@@ -33,7 +33,7 @@ async function createBench(options: { activePanelId?: string | null; mountedSess
       mountSpy(value)
       if (value === collectorContribution) {
         const collectorFace: WxchatCollectorRemote = {
-          status: async () => ({ ok: true, value: { python: '3.12.0', platform: 'linux', wechat: { installed: true, running: 0 }, accounts: [], keys: { databases: 0, keyed: 0, messageDatabases: 0, messageKeyed: 0, missing: [] }, wxkit: null, home: '', mirror: '' } }),
+          status: async () => ({ ok: true, value: { python: '3.12.0', platform: 'linux', wechat: { installed: true, running: 0 }, accounts: [], keys: { databases: 0, keyed: 0, messageDatabases: 0, messageKeyed: 0, missing: [] }, wxkit: null, home: '', mirror: '', wecom: { installed: false, running: 0, mirror: '', accounts: [] } } }),
           listLocal: async () => ({ ok: true, value: [] }),
           acquireKeys: async function* () {},
           collectLocal: async function* () {},

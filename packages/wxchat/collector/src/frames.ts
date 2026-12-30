@@ -43,6 +43,25 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], fallback
 }
 
 /**
+ * Decode the WeCom section of the status frame.
+ * @param value - Raw `wecom` field.
+ * @returns Install flag, accounts with key state, and the mirror path.
+ */
+function parseWecom(value: unknown): CollectorStatus['wecom'] {
+  const wecom = record(value)
+  return {
+    installed: wecom.installed === true,
+    running: number(wecom.running),
+    accounts: list(wecom.accounts).map((item) => {
+      const acc = record(item)
+      return { account: string(acc.account), dataDir: string(acc.dataDir), hasKey: acc.hasKey === true, masterOk: acc.masterOk === true,
+        error: string(acc.error) }
+    }).filter(acc => acc.account !== ''),
+    mirror: string(wecom.mirror),
+  }
+}
+
+/**
  * Decode the `status` frame.
  * @param frame - Parsed stdout line.
  * @returns Environment facts with defaults for absent fields.
@@ -55,6 +74,7 @@ export function parseStatus(frame: Record<string, unknown>): CollectorStatus {
     python: string(frame.python), platform: string(frame.platform),
     wechat: { installed: wechat.installed === true, running: number(wechat.running) },
     accounts: list(frame.accounts).map(item => ({ wxid: string(record(item).wxid), dataDir: string(record(item).dataDir) })),
+    wecom: parseWecom(frame.wecom),
     keys: { databases: number(keys.databases), keyed: number(keys.keyed), messageDatabases: number(keys.messageDatabases),
       messageKeyed: number(keys.messageKeyed), missing: list(keys.missing).map(string) },
     wxkit: string(wxkit.path) === '' ? null : { path: string(wxkit.path), version: string(wxkit.version) },

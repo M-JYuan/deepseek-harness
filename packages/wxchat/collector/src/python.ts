@@ -6,7 +6,7 @@ import { mkdir } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { SubprocessExecutableNotFoundError, type SubprocessHandle, type SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import type { CollectorStatus, LocalConversation } from '@deepseek-ai/dsh-wxchat-core/types'
+import type { CollectorSource, CollectorStatus, LocalConversation } from '@deepseek-ai/dsh-wxchat-core/types'
 import type { Config } from './config.ts'
 export type { RuntimeEvent } from './frames.ts'
 import { parseConversations, parseEvent, parseStatus, type RuntimeEvent } from './frames.ts'
@@ -210,11 +210,12 @@ export class PythonRuntime {
   /**
    * Local conversations of one account; decrypts the mirror on first use.
    * @param accountId - Local account directory name.
+   * @param source - Personal WeChat or WeCom.
    * @param signal - Caller cancellation.
    * @returns Threads ordered by latest activity.
    */
-  async list(accountId: string, signal: AbortSignal): Promise<LocalConversation[]> {
-    const { final } = await this.run(['list', '--account', accountId], signal, Math.max(this.config.statusTimeoutMs, 300_000), async () => {})
+  async list(accountId: string, source: CollectorSource, signal: AbortSignal): Promise<LocalConversation[]> {
+    const { final } = await this.run(['list', '--account', accountId, '--source', source], signal, Math.max(this.config.statusTimeoutMs, 300_000), async () => {})
     if (final.type !== 'conversations') throw new RemoteError('wxchat-collector/failed', 'Unexpected runtime answer.', {})
     return parseConversations(final)
   }
@@ -234,16 +235,17 @@ export class PythonRuntime {
   /**
    * Export the selected threads into shards under `outDir`; one child at a time.
    * @param accountId - Local account directory name.
+   * @param source - Personal WeChat or WeCom.
    * @param conversations - Thread usernames; empty selects all.
    * @param outDir - Directory receiving one shard per exported thread.
    * @param signal - Caller cancellation.
    * @param onEvent - Receives each frame in arrival order, awaited before the next.
    * @returns Nothing; a classified failure rejects the promise.
    */
-  collect(accountId: string, conversations: readonly string[], outDir: string, signal: AbortSignal,
+  collect(accountId: string, source: CollectorSource, conversations: readonly string[], outDir: string, signal: AbortSignal,
     onEvent: (event: RuntimeEvent) => Promise<void>): Promise<void> {
     return this.exclusive(signal, async (owned) => {
-      const args = ['collect', '--account', accountId, '--out', outDir, '--progress']
+      const args = ['collect', '--account', accountId, '--source', source, '--out', outDir, '--progress']
       if (conversations.length) args.push('--conversations', conversations.join(','))
       await this.run(args, owned, this.config.collectTimeoutMs, decoded(onEvent))
     })

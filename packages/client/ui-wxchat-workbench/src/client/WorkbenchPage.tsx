@@ -147,6 +147,8 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
   const handleCloseAnalysis = useCallback((): void => { void controller.analyze(null) }, [controller])
   const handleAskAi = useCallback((prompt: string): void => { onSendDraft(prompt, 'replace') }, [onSendDraft])
   const handleRefreshCollector = useCallback((): void => { void controller.loadCollectorStatus() }, [controller])
+  const handleCollectSource = useCallback((source: Source): void => { controller.setCollectSource(source) }, [controller])
+  const handleLocalAccount = useCallback((accountId: string): void => { controller.setLocalAccount(accountId) }, [controller])
   const handleLoadLocal = useCallback((accountId: string): void => { void controller.loadLocalConversations(accountId) }, [controller])
   const handleLocalQuery = useCallback((query: string): void => { controller.setLocalQuery(query) }, [controller])
   const handleToggleLocal = useCallback((user: string): void => { controller.toggleLocal(user) }, [controller])
@@ -161,11 +163,13 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
   }, [controller, state.activeTab, state.collectorStatus])
 
   useEffect(() => {
-    const keysReady = state.collector !== null && state.collector.keys.messageKeyed > 0
-    if (state.activeTab === 'collect' && keysReady && state.localStatus === 'idle' && state.localAccount !== null) {
-      void controller.loadLocalConversations(state.localAccount)
-    }
-  }, [controller, state.activeTab, state.collector, state.localStatus, state.localAccount])
+    const collector = state.collector
+    if (collector === null || state.activeTab !== 'collect' || state.localStatus !== 'idle' || state.localAccount === null) return
+    const ready = state.collectSource === 'wecom'
+      ? collector.wecom.accounts.some(acc => acc.account === state.localAccount && acc.masterOk)
+      : collector.keys.messageKeyed > 0
+    if (ready) void controller.loadLocalConversations(state.localAccount, state.collectSource)
+  }, [controller, state.activeTab, state.collector, state.collectSource, state.localStatus, state.localAccount])
 
   const handleStartImport = useCallback(async (source: Source, accountId: string, files: readonly File[]): Promise<void> => {
     await controller.runImport(source, accountId, files)
@@ -838,6 +842,7 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
             <CollectPanel
               collectorStatus={state.collectorStatus}
               collector={state.collector}
+              source={state.collectSource}
               collectorError={state.collectorError}
               localStatus={state.localStatus}
               localAccount={state.localAccount}
@@ -848,6 +853,8 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
               progress={state.collectProgress}
               t={t}
               onRefreshStatus={handleRefreshCollector}
+              onSource={handleCollectSource}
+              onAccount={handleLocalAccount}
               onLoadLocal={handleLoadLocal}
               onLocalQuery={handleLocalQuery}
               onToggleLocal={handleToggleLocal}

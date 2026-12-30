@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import clsx from 'clsx'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
-import type { CollectProgress, CollectorStatus, LocalConversation } from './types.ts'
+import type { CollectProgress, CollectorStatus, LocalConversation, Source, WecomAccount } from './types.ts'
 import type { WxchatWorkbenchKey } from './locales.ts'
 import css from './WorkbenchPage.module.css'
 
@@ -14,6 +14,7 @@ import css from './WorkbenchPage.module.css'
 export interface CollectPanelProps {
   readonly collectorStatus: 'idle' | 'loading' | 'ready' | 'error'
   readonly collector: CollectorStatus | null
+  readonly source: Source
   readonly collectorError?: string | undefined
   readonly localStatus: 'idle' | 'loading' | 'ready' | 'error'
   readonly localAccount: string | null
@@ -24,6 +25,8 @@ export interface CollectPanelProps {
   readonly progress: CollectProgress
   readonly t: TranslateNS<'wxchat.workbench'>
   readonly onRefreshStatus: () => void
+  readonly onSource: (source: Source) => void
+  readonly onAccount: (accountId: string) => void
   readonly onLoadLocal: (accountId: string) => void
   readonly onLocalQuery: (query: string) => void
   readonly onToggleLocal: (user: string) => void
@@ -51,6 +54,28 @@ export function collectErrorKey(code: string | undefined, fallback: string): { k
 function percentOf(progress: CollectProgress): number {
   if (progress.total > 0) return Math.min(100, Math.round((progress.done + progress.skipped) / progress.total * 100))
   return progress.status === 'done' ? 100 : 0
+}
+
+/** The WeCom account whose threads the panel lists: the active one, else the first with a usable key. */
+function wecomAccountOf(collector: CollectorStatus | null, accountId: string | null): WecomAccount | undefined {
+  if (collector === null) return undefined
+  return collector.wecom.accounts.find(acc => acc.account === accountId)
+    ?? collector.wecom.accounts.find(acc => acc.masterOk)
+    ?? collector.wecom.accounts[0]
+}
+
+/** Account ids offered for a source, the first being the default. */
+export function accountChoices(collector: CollectorStatus | null, source: Source): string[] {
+  if (collector === null) return []
+  if (source === 'wecom') {
+    const ready = collector.wecom.accounts.filter(acc => acc.masterOk).map(acc => acc.account)
+    return [...ready, ...collector.wecom.accounts.map(acc => acc.account).filter(id => !ready.includes(id))]
+  }
+  return collector.accounts.map(acc => acc.wxid)
+}
+
+function wecomKeyPath(account: string): string {
+  return `~/.config/wxwork-export/${account}.key`
 }
 
 function wechatLabel(collector: CollectorStatus, t: TranslateNS<'wxchat.workbench'>): string {
@@ -106,9 +131,11 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
   const { localConversations, localQuery } = props
   const visible = useMemo(() => localConversations.filter(conv => matches(conv, localQuery)), [localConversations, localQuery])
   const selected = new Set(props.localSelected)
-  const keysReady = collector !== null && collector.keys.messageKeyed > 0
-  const keysComplete = collector !== null && collector.keys.messageKeyed === collector.keys.messageDatabases
-  const account = props.localAccount ?? collector?.accounts[0]?.wxid ?? ''
+  const wecomAccount = props.source === 'wecom' ? wecomAccountOf(collector, props.localAccount) : undefined
+  const keysReady = props.source === 'wecom' ? wecomAccount?.masterOk === true : collector !== null && collector.keys.messageKeyed > 0
+  const keysComplete = keysReady
+  const choices = accountChoices(collector, props.source)
+  const account = props.localAccount ?? choices[0] ?? ''
   const percent = progress.phase === 'scan' && progress.scanPercent !== null ? progress.scanPercent : percentOf(progress)
   const running = progress.status === 'running'
   const elapsed = useElapsedSeconds(running)
@@ -117,9 +144,13 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
     const { key, vars } = collectErrorKey(code, progress.error ?? t('error.unknown'))
     return t(key, vars)
   }
-  const { onRefreshStatus, onLoadLocal, onSelectAll, onAcquireKeys, onCollect, ...rest } = props
+  const { onRefreshStatus, onSource, onAccount, onLoadLocal, onSelectAll, onAcquireKeys, onCollect, ...rest } = props
+  const source = props.source
+  const wecom = source === 'wecom'
   const handleRefresh = useCallback(() => { onRefreshStatus() }, [onRefreshStatus])
   const handleLoad = useCallback(() => { onLoadLocal(account) }, [onLoadLocal, account])
+  const handleSource = useCallback((next: Source) => { onSource(next) }, [onSource])
+  const handleAccount = useCallback((id: string) => { onAccount(id) }, [onAccount])
   const handleSelectAllVisible = useCallback(() => { onSelectAll(visible.map(conv => conv.user)) }, [onSelectAll, visible])
   const handleSelectNone = useCallback(() => { onSelectAll([]) }, [onSelectAll])
   const handleAcquire = useCallback(() => { onAcquireKeys() }, [onAcquireKeys])
@@ -132,9 +163,21 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
       <section className={css.card} aria-live="polite">
         <div className={css.cardTitle}>
           <span>{t('collect.statusTitle')}</span>
-          <Button variant="outline" size="sm" disabled={props.collectorStatus === 'loading' || running} onClick={handleRefresh}>
-            {t('collect.refreshStatus')}
-          </Button>
+          <div className={css.rowActions}>
+            <select
+              className={css.selectControl}
+              value={source}
+              aria-label={t('collect.sourceLabel')}
+              disabled={running}
+              onChange={(event) => { handleSource(event.target.value === 'wecom' ? 'wecom' : 'wechat') }}
+            >
+              <option value="wechat">{t('filter.sourceWechat')}</option>
+              <option value="wecom">{t('filter.sourceWecom')}</option>
+            </select>
+            <Button variant="outline" size="sm" disabled={props.collectorStatus === 'loading' || running} onClick={handleRefresh}>
+              {t('collect.refreshStatus')}
+            </Button>
+          </div>
         </div>
         {props.collectorStatus === 'loading' && collector === null && <p className={css.mutedText}>{t('collect.statusLoading')}</p>}
         {props.collectorStatus === 'error' && (
@@ -145,7 +188,7 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
             })()}
           </p>
         )}
-        {collector !== null && (
+        {collector !== null && !wecom && (
           <div className={css.kpiGrid}>
             <div className={css.kpiBox}>
               <span className={css.kpiLabel}>{t('collect.python')}</span>
@@ -166,31 +209,57 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
             </div>
           </div>
         )}
-        <p className={css.mutedText}>{t('collect.acquireKeysHint')}</p>
-        <div className={css.rowActions}>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={running || collector === null || !collector.wechat.installed}
-            onClick={handleAcquire}
-          >
-            {progress.status === 'running' && progress.phase !== null && progress.phase !== 'export' && progress.phase !== 'ingest'
-              ? t('collect.acquireKeysRunning') : t('collect.acquireKeys')}
-          </Button>
-        </div>
+        {collector !== null && wecom && (
+          <div className={css.kpiGrid}>
+            <div className={clsx(css.kpiBox, !collector.wecom.installed && css.kpiBoxWarning)}>
+              <span className={css.kpiLabel}>{t('filter.sourceWecom')}</span>
+              <span className={css.kpiValue}>{collector.wecom.installed ? t('collect.wecomInstalled', { count: collector.wecom.accounts.length }) : t('collect.wecomMissing')}</span>
+            </div>
+            <div className={clsx(css.kpiBox, !keysReady && css.kpiBoxWarning)}>
+              <span className={css.kpiLabel}>{t('collect.wecomMasterKey')}</span>
+              <span className={css.kpiValue}>{wecomAccount === undefined ? '—' : keysReady ? t('collect.wecomKeyOk') : t('collect.wecomKeyMissing')}</span>
+              {wecomAccount !== undefined && !keysReady && <span className={css.kpiLabel}>{t('collect.wecomKeyHint', { path: wecomKeyPath(wecomAccount.account) })}</span>}
+            </div>
+          </div>
+        )}
+        {!wecom && <p className={css.mutedText}>{t('collect.acquireKeysHint')}</p>}
+        {!wecom && (
+          <div className={css.rowActions}>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={running || collector === null || !collector.wechat.installed}
+              onClick={handleAcquire}
+            >
+              {progress.status === 'running' && progress.phase !== null && progress.phase !== 'export' && progress.phase !== 'ingest'
+                ? t('collect.acquireKeysRunning') : t('collect.acquireKeys')}
+            </Button>
+          </div>
+        )}
       </section>
 
       <section className={css.card}>
         <div className={css.cardTitle}>
           <span>{t('collect.listTitle')}</span>
           <div className={css.rowActions}>
-            <span className={css.paneHint}>{t('collect.listAccount')}: {account}</span>
+            <span className={css.paneHint}>{t('collect.listAccount')}</span>
+            {choices.length > 1 ? (
+              <select
+                className={css.selectControl}
+                value={account}
+                aria-label={t('collect.listAccount')}
+                disabled={running}
+                onChange={(event) => { handleAccount(event.target.value) }}
+              >
+                {choices.map(id => <option key={id} value={id}>{id}</option>)}
+              </select>
+            ) : <span className={css.paneHint}>{account}</span>}
             <Button variant="outline" size="sm" disabled={running || !keysReady || account === ''} onClick={handleLoad}>
               {props.localStatus === 'idle' ? t('collect.listLoad') : t('collect.listReload')}
             </Button>
           </div>
         </div>
-        {!keysReady && <p className={css.mutedText}>{t('collect.needsKeys')}</p>}
+        {!keysReady && <p className={css.mutedText}>{wecom ? t('collect.wecomNeedsKey') : t('collect.needsKeys')}</p>}
         {props.localStatus === 'loading' && <p className={css.mutedText}>{t('collect.listLoading')}</p>}
         {props.localStatus === 'error' && (
           <p className={css.errorText} role="alert">{t('collect.listError', { error: props.localError ?? t('error.unknown') })}</p>

@@ -43,14 +43,18 @@ kind: "package-reference"
 
 每个方法都要求本机所有者经回环地址调用；其他调用者收到 `wxchat-collector/owner-required`。
 
-- `status()` 报告运行时版本、微信安装与进程数、本地账号、密钥覆盖和 wxkit 版本，不触碰聊天数据。
-- `listLocal(accountId)` 列出可导出的会话及其消息数、最近活动时间、是否仍在会话列表；首次调用会解密镜像。
+- `status()` 报告运行时版本、微信安装与进程数、本地账号、密钥覆盖和 wxkit 版本，不触碰聊天数据。其 `wecom` 段列出企业微信账号及各自的主密钥状态。
+- `listLocal(accountId, source?)` 列出可导出的会话及其消息数、最近活动时间、是否仍在会话列表；首次调用会解密镜像。`source` 为 `wechat`（默认）或 `wecom`。
 - `acquireKeys(signal)` 在运行时启动微信、等待登录、转储内存并验证密钥期间逐帧推送进度。必须先退出微信（否则为 `wxchat-collector/wechat-running`）。
-- `collectLocal(request, signal)` 每导出并入库一个会话推送一帧，最后推送 `done`。`conversations` 为空表示全部会话。
+- `collectLocal(request, signal)` 每导出并入库一个会话推送一帧，最后推送 `done`。`conversations` 为空表示全部会话；`request.source` 选择 `wechat`（默认）或 `wecom`。
 
 失败分类为 `wxchat-collector/unavailable`（运行时、wxkit 或微信缺失）、`wxchat-collector/wechat-running`、`wxchat-collector/keys-missing`、`wxchat-collector/busy`（同时只允许一个任务）和 `wxchat-collector/failed`。
 
 <a id="runtime-protocol"></a>
+## 企业微信
+
+企业微信（Wine 下的 Windows 客户端，`~/文档/WXWork/<账号>/Data`）用 AES-128-CBC 对每个 4096 字节页加密，页密钥为 `MD5(master16 ‖ LE32(页号) ‖ "sAlT")`。运行时把镜像解密到 `<workDir>/wxwork-mirror`，并通过同样的 `list`/`collect` 调用配合 `--source wecom` 导出会话。主密钥按账号区分，从 `~/.config/wxwork-export/<账号>.key`（权限 0600）或 `WXWORK_MASTER` 读取；没有可用密钥的账号会被列出但无法读取。企业微信不提供密钥抓取。
+
 ## 运行时协议
 
 `runtime/wx_export.py status|keys|list|collect` 在 stdout 每行输出一个 JSON 对象；进度帧以 `done` 或 `error` 结束。退出码对应上面的失败类别。人类可读的进度写到 stderr。运行时从服务设置的环境读取 `WX_EXPORT_HOME`、`WXKIT_BIN` 和 `WX_EXPORT_MIRROR`。
@@ -78,7 +82,7 @@ kind: "package-reference"
 
 - 取密钥要求微信已退出且登录成功；客户端仍在运行时返回 `wxchat-collector/wechat-running`，不产生部分结果。
 - 不采集附件；图片和语音留在解密镜像中，可在工作台手动附加到消息。
-- 运行时仅支持 `/opt/wechat/wechat` 的原生 Linux 微信 4.1 客户端。
+- 运行时支持 `/opt/wechat/wechat` 的原生 Linux 微信 4.1 客户端与基于 Wine 的企业微信 5.x 客户端；企业微信主密钥须按账号提供。
 
 <a id="dev-note"></a>
 ### 开发备注

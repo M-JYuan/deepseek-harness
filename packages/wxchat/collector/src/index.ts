@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-wxchat-core'
-import type { CollectorEvent, CollectorStatus, CollectRequest, ImportBatch, ImportResult, LocalConversation } from '@deepseek-ai/dsh-wxchat-core/types'
+import type { CollectorEvent, CollectorSource, CollectorStatus, CollectRequest, ImportBatch, ImportResult, LocalConversation } from '@deepseek-ai/dsh-wxchat-core/types'
 import { isLoopbackHost } from '@deepseek-ai/dsh-host-webserver'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { Config } from './config.ts'
@@ -99,15 +99,17 @@ export default class WxchatCollector extends TypertRemoteService {
 
   /**
    * List exportable threads of one local account.
-   * @param accountId - Local account directory name (`wxid`).
+   * @param accountId - Local account directory name (`wxid`) or WeCom account id.
+   * @param source - Personal WeChat (default) or WeCom.
    * @param signal - RPC cancellation.
    * @returns Threads ordered by latest activity.
    */
   @Remote
-  async listLocal(accountId: string, signal: AbortSignal): Promise<LocalConversation[]> {
+  async listLocal(accountId: string, source: CollectorSource | undefined, signal: AbortSignal): Promise<LocalConversation[]> {
     this.archive()
     if (!accountId || accountId.length > 100) throw new RemoteError('gateway/bad-request', 'Invalid account.', {})
-    return this.runtime.list(accountId, signal)
+    const picked = source === 'wecom' ? 'wecom' : 'wechat'
+    return this.runtime.list(accountId, picked, signal)
   }
 
   /**
@@ -129,7 +131,7 @@ export default class WxchatCollector extends TypertRemoteService {
 
   /**
    * Export selected threads and ingest each shard into the archive as it lands.
-   * @param request - Local account and thread usernames; an empty list selects all.
+   * @param request - Source, local account and thread usernames; an empty list selects all.
    * @param signal - Stream cancellation.
    * @returns Per-thread ingest frames ending in `done`, or a classified failure.
    */
@@ -137,14 +139,15 @@ export default class WxchatCollector extends TypertRemoteService {
   async *collectLocal(request: CollectRequest, signal: AbortSignal): AsyncIterable<CollectorEvent> {
     const archive = this.archive()
     if (!request.accountId || request.accountId.length > 100) throw new RemoteError('gateway/bad-request', 'Invalid account.', {})
+    const source: CollectorSource = request.source === 'wecom' ? 'wecom' : 'wechat'
     const outDir = join(this.runtime.config.workDir, `collect-${Date.now()}`)
     await mkdir(outDir, { recursive: true, mode: 0o700 })
     const channel = new Channel<CollectorEvent>()
     const totals = { conversations: 0, skipped: 0, messages: 0 }
-    void this.runtime.collect(request.accountId, request.conversations, outDir, signal, async (event) => {
+    void this.runtime.collect(request.accountId, source, request.conversations, outDir, signal, async (event) => {
       if (event.type === 'conversation' && 'file' in event) {
         const { file, sourceRows: _sourceRows, ...frame } = event
-        const counts = await ingestShard(archive.ingest.bind(archive), request.accountId, file)
+        const counts = await ingestShard(archive.ingest.bind(archive), source, request.accountId, file)
         await unlink(file).catch(() => undefined)
         totals.conversations++
         totals.messages += frame.rows
@@ -176,11 +179,13 @@ export default class WxchatCollector extends TypertRemoteService {
  * @param file - Shard path written by the runtime.
  * @returns Aggregated transaction counts.
  */
-async function ingestShard(ingest: (input: ImportBatch) => ImportResult, accountId: string, file: string): Promise<ShardCounts> {
+async function ingestShard(
+  ingest: (input: ImportBatch) => ImportResult, source: CollectorSource, accountId: string, file: string,
+): Promise<ShardCounts> {
   const lines = (await readFile(file, 'utf8')).split('\n').filter(line => line.trim())
   const total: ShardCounts = { added: 0, updated: 0, unchanged: 0, rejected: 0 }
   for (const batch of splitBatches(lines)) {
-    const result = ingest({ source: 'wechat', accountId, jsonl: batch.join('\n') })
+    const result = ingest({ source, accountId, jsonl: batch.join('\n') })
     total.added += result.added
     total.updated += result.updated
     total.unchanged += result.unchanged

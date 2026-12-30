@@ -43,14 +43,18 @@ The `wxchatCollector` Remote acquires WeChat database keys, decrypts a plaintext
 
 Every method requires the local owner on a loopback host; other callers receive `wxchat-collector/owner-required`.
 
-- `status()` reports the runtime version, WeChat installation and process count, local accounts, key coverage and the wxkit version without touching chat data.
-- `listLocal(accountId)` lists exportable threads with message counts, latest activity and whether the chat list still shows them; the first call decrypts the mirror.
+- `status()` reports the runtime version, WeChat installation and process count, local accounts, key coverage and the wxkit version without touching chat data. Its `wecom` section lists WeCom accounts with their master-key state.
+- `listLocal(accountId, source?)` lists exportable threads with message counts, latest activity and whether the chat list still shows them; the first call decrypts the mirror. `source` is `wechat` (default) or `wecom`.
 - `acquireKeys(signal)` streams progress frames while the runtime launches WeChat, waits for login, dumps memory and verifies keys. WeChat must be closed first (`wxchat-collector/wechat-running`).
-- `collectLocal(request, signal)` streams one frame per exported thread after ingesting its shard, then a `done` frame. An empty `conversations` list selects every thread.
+- `collectLocal(request, signal)` streams one frame per exported thread after ingesting its shard, then a `done` frame. An empty `conversations` list selects every thread; `request.source` selects `wechat` (default) or `wecom`.
 
 Failures are classified as `wxchat-collector/unavailable` (runtime, wxkit or WeChat missing), `wxchat-collector/wechat-running`, `wxchat-collector/keys-missing`, `wxchat-collector/busy` (one run at a time) and `wxchat-collector/failed`.
 
 <a id="runtime-protocol"></a>
+## WeCom
+
+WeCom (Windows client under Wine, `~/文档/WXWork/<account>/Data`) encrypts every 4096-byte page with AES-128-CBC under `MD5(master16 ‖ LE32(page) ‖ "sAlT")`. The runtime decrypts a mirror under `<workDir>/wxwork-mirror` and exports threads through the same `list`/`collect` calls with `--source wecom`. Master keys are per account and are read from `~/.config/wxwork-export/<account>.key` (mode 0600) or `WXWORK_MASTER`; accounts without a usable key are listed but cannot be read. No key acquisition is performed for WeCom.
+
 ## Runtime protocol
 
 `runtime/wx_export.py status|keys|list|collect` prints one JSON object per line on stdout; progress frames end with `done` or `error`. Exit codes map to the failure classes above. Human-readable progress goes to stderr. The runtime reads `WX_EXPORT_HOME`, `WXKIT_BIN` and `WX_EXPORT_MIRROR` from the environment the service sets.
@@ -78,7 +82,7 @@ Independent of any model request; ingesting a shard changes no request prefix.
 
 - Key acquisition requires WeChat to be closed and a successful login; a running client yields `wxchat-collector/wechat-running` instead of a partial result.
 - Attachments are not collected; images and voice stay in the decrypted mirror and remain attachable by hand in the workbench.
-- The runtime supports the native Linux WeChat 4.1 client at `/opt/wechat/wechat` only.
+- The runtime supports the native Linux WeChat 4.1 client at `/opt/wechat/wechat` and the Wine-based WeCom 5.x client; WeCom master keys must be supplied per account.
 
 <a id="dev-note"></a>
 ### Dev Note
