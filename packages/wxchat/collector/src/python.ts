@@ -96,6 +96,25 @@ export class PythonRuntime {
   }
 
   /**
+   * Export threads to HTML with media under `outDir`.
+   * @param accountId - Local account directory name.
+   * @param source - Personal WeChat or WeCom.
+   * @param conversations - Thread usernames; empty selects all.
+   * @param outDir - Absolute export directory.
+   * @param signal - Caller cancellation.
+   * @param onEvent - Receives each frame in arrival order.
+   * @returns Nothing; a classified failure rejects the promise.
+   */
+  export(accountId: string, source: CollectorSource, conversations: readonly string[], outDir: string, signal: AbortSignal,
+    onEvent: (event: RuntimeEvent) => Promise<void>): Promise<void> {
+    return this.exclusive(signal, async (owned) => {
+      const args = ['export', '--account', accountId, '--source', source, '--out', outDir, '--progress']
+      if (conversations.length) args.push('--conversations', conversations.join(','))
+      await this.run(args, owned, this.config.collectTimeoutMs, decoded(onEvent))
+    })
+  }
+
+  /**
    * Abort the active run; the subprocess seam escalates termination.
    * @returns Nothing.
    */
@@ -244,13 +263,15 @@ export class PythonRuntime {
    * @param outDir - Directory receiving one shard per exported thread.
    * @param signal - Caller cancellation.
    * @param onEvent - Receives each frame in arrival order, awaited before the next.
+   * @param withMedia - Export local images and voice beside the shards.
    * @returns Nothing; a classified failure rejects the promise.
    */
   collect(accountId: string, source: CollectorSource, conversations: readonly string[], outDir: string, signal: AbortSignal,
-    onEvent: (event: RuntimeEvent) => Promise<void>): Promise<void> {
+    onEvent: (event: RuntimeEvent) => Promise<void>, withMedia = false): Promise<void> {
     return this.exclusive(signal, async (owned) => {
       const args = ['collect', '--account', accountId, '--source', source, '--out', outDir, '--progress']
       if (conversations.length) args.push('--conversations', conversations.join(','))
+      if (withMedia) args.push('--with-media')
       await this.run(args, owned, this.config.collectTimeoutMs, decoded(onEvent))
     })
   }

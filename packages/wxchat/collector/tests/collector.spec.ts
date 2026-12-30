@@ -25,7 +25,7 @@ async function fixture(env: NodeJS.ProcessEnv = {}, options: { missingWorkDir?: 
   ctx.provide('connection', { allowsRemoteAuthorities: false } as never)
   const hub = new Hub(ctx, { dataRoot: join(workDir, 'archive') })
   const collector = new Collector(ctx, { pythonBin: options.pythonBin ?? process.execPath, runtimeScript: fixtureScript, workDir,
-    keyFiles: [], statusTimeoutMs: 30_000, collectTimeoutMs: 60_000, graceMs: 1_000, maxLogBytes: 65_536 })
+    keyFiles: [], statusTimeoutMs: 30_000, collectTimeoutMs: 60_000, graceMs: 1_000, maxLogBytes: 65_536, exportRoot: baseDir })
   const owner = ctx.extend({ invocation: { peer: { principal: { kind: 'owner' } }, signal: new AbortController().signal } })
   const guest = ctx.extend({ invocation: { peer: { principal: { kind: 'guest' } } } })
   const dispose = async () => {
@@ -39,7 +39,7 @@ async function fixture(env: NodeJS.ProcessEnv = {}, options: { missingWorkDir?: 
 
 const signal = (): AbortSignal => new AbortController().signal
 
-async function collect(remote: typeof Collector.prototype, request: { accountId: string; conversations: readonly string[]; source?: 'wechat' | 'wecom' }) {
+async function collect(remote: typeof Collector.prototype, request: { accountId: string; conversations: readonly string[]; source?: 'wechat' | 'wecom'; withMedia?: boolean }) {
   const frames: unknown[] = []
   for await (const frame of remote.collectLocal(request, signal())) frames.push(frame)
   return frames
@@ -146,6 +146,44 @@ it('maps a missing Python interpreter to wxchat-collector/unavailable', async ()
   const { owner, dispose } = await fixture({}, { pythonBin: '/nonexistent/python-does-not-exist' })
   try {
     await expect(owner.status(signal())).rejects.toMatchObject({ code: 'wxchat-collector/unavailable' })
+  } finally { await dispose() }
+})
+
+it('attaches exported media to archived messages when withMedia is set', async () => {
+  const { owner, hub, dispose } = await fixture()
+  try {
+    const frames = await collect(owner, { accountId: 'wxid_fixture', conversations: ['peer'], withMedia: true })
+    expect(frames).toMatchObject([{ type: 'phase', phase: 'export' }, { type: 'conversation', user: 'peer', added: 3, attached: 1 }, { type: 'done', messages: 3 }])
+    const media = hub.archive.messages({ accountId: 'wxid_fixture', convUid: hub.archive.conversations({ accountId: 'wxid_fixture' })[0]!.uid }).filter(message => message.media.length > 0)
+    expect(media).toHaveLength(1)
+    const message = media[0]!
+    expect(message.media[0]).toMatchObject({ name: 'pixel.png', mime: 'image/png' })
+    expect(hub.archive.media(message.media[0]!.id).bytes.byteLength).toBeGreaterThan(0)
+  } finally { await dispose() }
+})
+
+it('exports threads under the export root and refuses paths that escape it', async () => {
+  const { owner, dispose } = await fixture()
+  try {
+    const { root } = await owner.exportRoot()
+    const frames: unknown[] = []
+    for await (const frame of owner.exportLocal({ accountId: 'wxid_fixture', conversations: ['peer'], outDir: join(root, 'html') }, signal())) frames.push(frame)
+    expect(frames).toMatchObject([{ type: 'phase', phase: 'export', total: 1 }, { type: 'conversation', user: 'peer' }, { type: 'done' },
+      { type: 'exported', outDir: join(root, 'html') }])
+    await expect(owner.exportLocal({ accountId: 'wxid_fixture', conversations: [], outDir: '/etc' }, signal())[Symbol.asyncIterator]().next())
+      .rejects.toMatchObject({ code: 'gateway/bad-request' })
+  } finally { await dispose() }
+})
+
+it('deletes archived threads by source and account', async () => {
+  const { owner, hub, dispose } = await fixture()
+  try {
+    await collect(owner, { accountId: 'wxid_fixture', conversations: [] })
+    expect(hub.archive.conversations({ accountId: 'wxid_fixture' })).toHaveLength(2)
+    expect(await owner.deleteThreads('wxid_fixture', 'wechat', ['peer'])).toEqual({ removed: 1 })
+    expect(hub.archive.conversations({ accountId: 'wxid_fixture' }).map(thread => thread.name).sort()).toEqual(['项目组'])
+    expect(await owner.deleteThreads('wxid_fixture', 'wecom', ['peer'])).toEqual({ removed: 0 })
+    await expect(owner.deleteThreads('', 'wechat', ['peer'])).rejects.toMatchObject({ code: 'gateway/bad-request' })
   } finally { await dispose() }
 })
 

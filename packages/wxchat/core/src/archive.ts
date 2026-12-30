@@ -262,6 +262,52 @@ export class Archive {
   }
 
   /**
+   * Attach a file to the archived message named by its account scope, thread id and message id.
+   * @param scope - Source, account, thread and message identifiers as imported.
+   * @param name - Display name of the attachment.
+   * @param bytes - Attachment bytes.
+   * @param mime - Detected media type.
+   * @returns The attachment, or `undefined` when no archived message matches.
+   */
+  attachByMessage(
+    scope: { source: Source; accountId: string; convId: string; msgId: string }, name: string, bytes: Uint8Array, mime: string,
+  ): Attachment | undefined {
+    const convUid = createHash('sha256').update(JSON.stringify([scope.source, scope.accountId, scope.convId])).digest('base64url')
+    const messageUid = createHash('sha256').update(JSON.stringify([convUid, scope.msgId])).digest('base64url')
+    if (!this.db.prepare('SELECT 1 FROM messages WHERE uid=?').get(messageUid)) return undefined
+    return this.attach({ messageUid, name, bytes }, mime)
+  }
+
+  /**
+   * Remove archived threads and their messages; attachments other threads still reference stay.
+   * @param filter - Account scope; `convUid` values name the threads to remove.
+   * @returns How many threads were removed.
+   */
+  deleteThreads(filter: Filter & { convUids: readonly string[] }): { removed: number } {
+    if (!filter.source || !filter.accountId) {
+      throw /* plain-error: bad-request signal, mapped to gateway/bad-request by the controller */ new RangeError('Invalid scope')
+    }
+    let removed = 0
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      for (const convUid of filter.convUids) {
+        const owned = this.db.prepare('SELECT 1 FROM conversations WHERE uid=? AND source=? AND accountId=?').get(convUid, filter.source, filter.accountId)
+        if (!owned) continue
+        this.db.prepare('DELETE FROM media WHERE messageUid IN (SELECT uid FROM messages WHERE convUid=?)').run(convUid)
+        this.db.prepare('DELETE FROM messages WHERE convUid=?').run(convUid)
+        this.db.prepare('DELETE FROM conversations WHERE uid=?').run(convUid)
+        removed++
+      }
+      this.db.exec('DELETE FROM assets WHERE digest NOT IN (SELECT digest FROM media)')
+      this.db.exec('COMMIT')
+      return { removed }
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /**
    * Deduplicate selected files by content.
    * @param input - Message reference, display name and contents, never a path to read.
    * @param mime - Validated media type.

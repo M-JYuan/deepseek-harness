@@ -4,17 +4,21 @@
  * The runtime owns keys, memory dumps and the decrypted mirror under `workDir`; this
  * service never reads WeChat data itself.
  */
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, unlink } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-wxchat-core'
-import type { CollectorEvent, CollectorSource, CollectorStatus, CollectRequest, ImportBatch, ImportResult } from '@deepseek-ai/dsh-wxchat-core/types'
+import type {
+  CollectorEvent, CollectorSource, CollectorStatus, CollectRequest, DeleteResult, ExportRequest, ExportRoot, ImportBatch, ImportResult,
+} from '@deepseek-ai/dsh-wxchat-core/types'
 import { isLoopbackHost } from '@deepseek-ai/dsh-host-webserver'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { Config } from './config.ts'
 import { splitBatches } from './batches.ts'
 import { PythonRuntime } from './python.ts'
+import { detectMedia } from '@deepseek-ai/dsh-wxchat-core/media'
 import type {} from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -30,6 +34,7 @@ interface ShardCounts {
   updated: number
   unchanged: number
   rejected: number
+  attached: number
 }
 
 /** Unbounded ordered channel between the runtime callback and a Remote stream. */
@@ -157,12 +162,17 @@ export default class WxchatCollector extends TypertRemoteService {
     const totals = { conversations: 0, skipped: 0, messages: 0 }
     void this.runtime.collect(request.accountId, source, request.conversations, outDir, signal, async (event) => {
       if (event.type === 'conversation' && 'file' in event) {
-        const { file, sourceRows: _sourceRows, ...frame } = event
+        const { file, sourceRows: _sourceRows, media, ...frame } = event
         const counts = await ingestShard(archive.ingest.bind(archive), source, request.accountId, file)
+        if (request.withMedia && media) counts.attached = await attachMedia(archive, file, media)
         await unlink(file).catch(() => undefined)
+        if (media) {
+          await rm(`${dirname(file)}/${basename(file, '.jsonl')}_assets`, { recursive: true, force: true }).catch(() => undefined)
+          await unlink(media).catch(() => undefined)
+        }
         totals.conversations++
         totals.messages += frame.rows
-        channel.push({ ...frame, ...counts })
+        channel.push({ ...frame, ...counts, attached: counts.attached })
       } else if (event.type === 'skipped') {
         totals.skipped++
         channel.push(event)
@@ -171,7 +181,7 @@ export default class WxchatCollector extends TypertRemoteService {
       } else {
         channel.push(event)
       }
-    }).then(() => { channel.close() }, (error: unknown) => { channel.close(error) })
+    }, request.withMedia === true).then(() => { channel.close() }, (error: unknown) => { channel.close(error) })
     try {
       for (let frame = await channel.next(); !frame.done; frame = await channel.next()) {
         signal.throwIfAborted()
@@ -181,6 +191,112 @@ export default class WxchatCollector extends TypertRemoteService {
       await rm(outDir, { recursive: true, force: true }).catch(() => undefined)
     }
   }
+
+  /**
+   * Export selected threads as HTML with media.
+   * @param request - Source, local account, thread usernames and the output directory (inside the export root).
+   * @param signal - Stream cancellation.
+   * @returns Per-thread frames, then `exported` naming the output directory.
+   */
+  @Remote({ mode: 'stream' })
+  async *exportLocal(request: ExportRequest, signal: AbortSignal): AsyncIterable<CollectorEvent> {
+    this.archive()
+    if (!request.accountId || request.accountId.length > 100) throw new RemoteError('gateway/bad-request', 'Invalid account.', {})
+    const source: CollectorSource = request.source === 'wecom' ? 'wecom' : 'wechat'
+    const outDir = await this.resolveExportDir(request.outDir)
+    const channel = new Channel<CollectorEvent>()
+    void this.runtime.export(request.accountId, source, request.conversations, outDir, signal, async (event) => {
+      if (event.type === 'conversation') {
+        const { file: _file, sourceRows: _sourceRows, media: _media, ...frame } = event
+        channel.push({ ...frame, added: 0, updated: 0, unchanged: 0, rejected: 0 })
+      } else {
+        channel.push(event)
+      }
+      return Promise.resolve()
+    }).then(() => {
+      channel.push({ type: 'exported', outDir })
+      channel.close()
+    }, (error: unknown) => { channel.close(error) })
+    for (let frame = await channel.next(); !frame.done; frame = await channel.next()) {
+      signal.throwIfAborted()
+      yield frame.value
+    }
+  }
+
+  /**
+   * The directory exports are written into.
+   * @returns Absolute export root.
+   */
+  @Remote
+  exportRoot(): Promise<ExportRoot> {
+    this.archive()
+    return Promise.resolve().then(() => ({ root: this.exportRootPath() }))
+  }
+
+  private exportRootPath(): string {
+    const raw = this.runtime.config.exportRoot
+    return raw.startsWith('~') ? join(process.env.HOME ?? '', raw.slice(1)) : resolve(raw)
+  }
+
+  /** Resolve and create an export directory, refusing paths that escape the configured root. */
+  private async resolveExportDir(requested: string): Promise<string> {
+    const root = this.exportRootPath()
+    const target = requested === '' ? root : resolve(requested)
+    const rel = relative(root, target)
+    if (rel.startsWith('..') || isAbsolute(rel)) {
+      throw new RemoteError('gateway/bad-request', 'Choose a directory inside the export root.', {})
+    }
+    await mkdir(target, { recursive: true })
+    return target
+  }
+
+  /**
+   * Remove archived threads.
+   * @param accountId - Local account directory name.
+   * @param source - Personal WeChat (default) or WeCom.
+   * @param conversations - Thread usernames to remove.
+   * @returns How many threads were removed.
+   */
+  @Remote
+  deleteThreads(accountId: string, source: CollectorSource | undefined, conversations: readonly string[]): Promise<DeleteResult> {
+    const archive = this.archive()
+    return Promise.resolve().then(() => {
+      if (!accountId || accountId.length > 100) throw new RemoteError('gateway/bad-request', 'Invalid account.', {})
+      const picked: CollectorSource = source === 'wecom' ? 'wecom' : 'wechat'
+      const convUids = conversations.map(convId => createHash('sha256').update(JSON.stringify([picked, accountId, convId])).digest('base64url'))
+      return archive.deleteThreads({ source: picked, accountId, convUids })
+    })
+  }
+}
+
+/**
+ * Attach exported media to the messages of one shard.
+ * @param archive - Archive owning the messages.
+ * @param shard - Shard whose rows carry the message ids.
+ * @param manifest - Runtime media manifest: `{ msgId: [{ file, kind }] }`.
+ * @returns How many files were attached.
+ */
+async function attachMedia(archive: Context['wxchatHub']['archive'], shard: string, manifest: string): Promise<number> {
+  const map = JSON.parse(await readFile(manifest, 'utf8')) as Record<string, { file: string; kind: string }[]>
+  const scope = new Map<string, { source: CollectorSource; accountId: string; convId: string; msgId: string }>()
+  for (const line of (await readFile(shard, 'utf8')).split('\n')) {
+    if (!line.trim()) continue
+    const row = JSON.parse(line) as { source: CollectorSource; accountId: string; convId: string; msgId: string }
+    scope.set(row.msgId, row)
+  }
+  let attached = 0
+  for (const [msgId, files] of Object.entries(map)) {
+    const row = scope.get(msgId)
+    if (!row) continue
+    for (const entry of files.slice(0, 4)) {
+      let bytes: Uint8Array
+      try { bytes = await readFile(entry.file) } catch { continue }
+      const mime = detectMedia(bytes)
+      if (!mime) continue
+      if (archive.attachByMessage(row, basename(entry.file), bytes, mime)) attached++
+    }
+  }
+  return attached
 }
 
 /**
@@ -194,7 +310,7 @@ async function ingestShard(
   ingest: (input: ImportBatch) => ImportResult, source: CollectorSource, accountId: string, file: string,
 ): Promise<ShardCounts> {
   const lines = (await readFile(file, 'utf8')).split('\n').filter(line => line.trim())
-  const total: ShardCounts = { added: 0, updated: 0, unchanged: 0, rejected: 0 }
+  const total: ShardCounts = { added: 0, updated: 0, unchanged: 0, rejected: 0, attached: 0 }
   for (const batch of splitBatches(lines)) {
     const result = ingest({ source, accountId, jsonl: batch.join('\n') })
     total.added += result.added

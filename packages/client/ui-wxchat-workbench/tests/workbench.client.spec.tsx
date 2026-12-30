@@ -20,6 +20,8 @@ const t: TranslateNS<'wxchat.workbench'> = (key, vars) => {
   return text
 }
 
+const RIFF_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])
+
 function makeHarness(overrides?: { overview?: Partial<Overview>; conversations?: Conversation[]; messages?: Message[]; digest?: Digest }) {
   const overview: Overview = {
     accounts: [{ source: 'wechat', accountId: 'demo-acct', messages: 2, conversations: 1, lastSyncAt: 1735690000000 }],
@@ -84,7 +86,7 @@ function makeHarness(overrides?: { overview?: Partial<Overview>; conversations?:
     digest: vi.fn(async () => ({ ok: true as const, value: digest })),
     setAiEnabled: vi.fn(async (enabled: boolean) => ({ ok: true as const, value: enabled })),
     attach: vi.fn(async () => ({ ok: true as const, value: { id: 1, name: 'clip.wav', mime: 'audio/wav' } })),
-    media: vi.fn(async () => ({ ok: true as const, value: new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]) })),
+    media: vi.fn(async () => ({ ok: true as const, value: { bytes: RIFF_BYTES } })),
     transcribe: vi.fn(async () => ({ ok: true as const, value: '语音转写文本' })),
     scheduleDigest: vi.fn(async () => ({ ok: true as const, value: 'sched-99' })),
     analyze: vi.fn(async () => ({ ok: false as const, error: new RemoteError('gateway/internal', 'no analysis', {}) })),
@@ -94,6 +96,9 @@ function makeHarness(overrides?: { overview?: Partial<Overview>; conversations?:
     listLocal: async function* () { yield { type: 'conversations' as const, conversations: [] } },
     acquireKeys: async function* () {},
     collectLocal: async function* () {},
+    exportLocal: async function* () { yield { type: 'exported' as const, outDir: '/tmp' } },
+    exportRoot: async () => ({ ok: true, value: { root: '/tmp' } }),
+    deleteThreads: async () => ({ ok: true, value: { removed: 0 } }),
   }
   const controller = new WorkbenchController(remote, collectorRemote)
   const onSendDraft = vi.fn()

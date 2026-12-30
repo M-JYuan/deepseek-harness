@@ -37,6 +37,7 @@ The `wxchatCollector` Remote acquires WeChat database keys, decrypts a plaintext
 | `collectTimeoutMs` | `1800000` | Deadline for one key acquisition or collection run. |
 | `graceMs` | `5000` | Managed process termination grace period. |
 | `maxLogBytes` | `65536` | Retained runtime diagnostic bytes. |
+| `exportRoot` | `~/微信聊天导出` | Directory that exports may be written into. |
 
 <a id="remote-methods"></a>
 ## Remote methods
@@ -46,7 +47,9 @@ Every method requires the local owner on a loopback host; other callers receive 
 - `status()` reports the runtime version, WeChat installation and process count, local accounts, key coverage and the wxkit version without touching chat data. Its `wecom` section lists WeCom accounts with their master-key state.
 - `listLocal(accountId, source?)` lists exportable threads with message counts, latest activity and whether the chat list still shows them; the first call decrypts the mirror. `source` is `wechat` (default) or `wecom`.
 - `acquireKeys(signal)` streams progress frames while the runtime launches WeChat, waits for login, dumps memory and verifies keys. WeChat must be closed first (`wxchat-collector/wechat-running`).
-- `collectLocal(request, signal)` streams one frame per exported thread after ingesting its shard, then a `done` frame. An empty `conversations` list selects every thread; `request.source` selects `wechat` (default) or `wecom`.
+- `collectLocal(request, stream)` streams one frame per exported thread after ingesting its shard, then a `done` frame. An empty `conversations` list selects every thread; `request.source` selects `wechat` (default) or `wecom`; `request.withMedia` exports local images and voice (WeChat) and attaches them to the archived messages, each frame reporting `attached`.
+- `exportLocal(request, signal)` writes the selected threads as HTML with decrypted media and playable voice (WeChat) or HTML/TXT/CSV/JSONL (WeCom) under `outDir`, which must lie inside `exportRoot()`; ends with `exported`.
+- `deleteThreads(accountId, source, conversations)` removes archived threads and their attachments.
 
 Failures are classified as `wxchat-collector/unavailable` (runtime, wxkit or WeChat missing), `wxchat-collector/wechat-running`, `wxchat-collector/keys-missing`, `wxchat-collector/busy` (one run at a time) and `wxchat-collector/failed`.
 
@@ -81,7 +84,7 @@ Independent of any model request; ingesting a shard changes no request prefix.
 <a id="known-limitations-and-deferred-work"></a>
 
 - Key acquisition requires WeChat to be closed and a successful login; a running client yields `wxchat-collector/wechat-running` instead of a partial result.
-- Attachments are not collected; images and voice stay in the decrypted mirror and remain attachable by hand in the workbench.
+- WeCom collection does not attach media; WeChat collection attaches images and voice up to 4 MiB per file and skips other types.
 - The runtime supports the native Linux WeChat 4.1 client at `/opt/wechat/wechat` and the Wine-based WeCom 5.x client; WeCom master keys must be supplied per account.
 
 <a id="dev-note"></a>

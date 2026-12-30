@@ -33,6 +33,11 @@ export interface CollectPanelProps {
   readonly onSelectAll: (users: readonly string[]) => void
   readonly onAcquireKeys: () => void
   readonly onCollect: (users: readonly string[]) => void
+  readonly onExport: (users: readonly string[]) => void
+  readonly onDelete: (users: readonly string[]) => void
+  readonly withMedia: boolean
+  readonly onWithMedia: (enabled: boolean) => void
+  readonly exportRoot: string | null
   readonly onCancel: () => void
   readonly onDismiss: () => void
   readonly onNotify: (tone: 'info' | 'success' | 'warning' | 'error', message: string) => void
@@ -91,12 +96,14 @@ function progressTitle(progress: CollectProgress, errorText: (code: string | und
     if (progress.phase === 'scan') return t('collect.phaseScan')
     if (progress.phase === 'decrypt') return progress.scanPercent !== null ? `${t('collect.phaseDecrypt')} ${progress.scanPercent.toFixed(1)}%` : t('collect.phaseDecrypt')
     if (progress.phase === 'list') return t('collect.phaseList')
+    if (progress.phase === 'exportDisk') return progress.total > 0 ? `${t('collect.phaseExportDisk')} ${progress.done}/${progress.total}` : t('collect.phaseExportDisk')
     if (progress.phase === 'export') return t('collect.phaseExport', { total: progress.total })
     if (progress.phase === 'ingest') return t('collect.phaseIngest')
     return t('collect.running')
   }
   if (progress.status === 'done') {
     if (progress.phase === 'list') return t('collect.listDone')
+    if (progress.exportDir !== null) return t('collect.exportDone', { dir: progress.exportDir })
     return t('collect.done', { conversations: progress.done, messages: progress.messages, added: progress.added, updated: progress.updated, skipped: progress.skipped })
   }
   if (progress.status === 'cancelled') return t('collect.cancelled')
@@ -137,6 +144,7 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
   const wecomAccount = props.source === 'wecom' ? wecomAccountOf(collector, props.localAccount) : undefined
   const keysReady = props.source === 'wecom' ? wecomAccount?.masterOk === true : collector !== null && collector.keys.messageKeyed > 0
   const keysComplete = keysReady
+  const exportRoot = props.exportRoot ?? ''
   const choices = accountChoices(collector, props.source)
   const account = props.localAccount ?? choices[0] ?? ''
   const percent = (progress.phase === 'scan' || progress.phase === 'decrypt') && progress.scanPercent !== null ? progress.scanPercent : percentOf(progress)
@@ -147,7 +155,9 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
     const { key, vars } = collectErrorKey(code, progress.error ?? t('error.unknown'))
     return t(key, vars)
   }
-  const { onRefreshStatus, onSource, onAccount, onLoadLocal, onSelectAll, onAcquireKeys, onCollect, ...rest } = props
+  const {
+    onRefreshStatus, onSource, onAccount, onLoadLocal, onSelectAll, onAcquireKeys, onCollect, onExport, onDelete, onWithMedia, ...rest
+  } = props
   const source = props.source
   const wecom = source === 'wecom'
   const handleRefresh = useCallback(() => { onRefreshStatus() }, [onRefreshStatus])
@@ -159,6 +169,9 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
   const handleAcquire = useCallback(() => { onAcquireKeys() }, [onAcquireKeys])
   const handleCollectSelected = useCallback(() => { onCollect(props.localSelected) }, [onCollect, props.localSelected])
   const handleCollectAll = useCallback(() => { onCollect([]) }, [onCollect])
+  const handleExport = useCallback(() => { onExport(props.localSelected) }, [onExport, props.localSelected])
+  const handleDelete = useCallback(() => { onDelete(props.localSelected) }, [onDelete, props.localSelected])
+  const toggleMedia = useCallback((event: { target: { checked: boolean } }) => { onWithMedia(event.target.checked) }, [onWithMedia])
   void rest
 
   return (
@@ -309,7 +322,18 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
               <Button variant="outline" size="sm" disabled={running} onClick={handleCollectAll}>
                 {t('collect.startAll')}
               </Button>
+              <Button variant="outline" size="sm" disabled={running || props.localSelected.length === 0}
+                title={t('collect.exportHint', { dir: exportRoot })} onClick={handleExport}>
+                {t('collect.exportToDisk')}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={running || props.localSelected.length === 0} onClick={handleDelete}>
+                {t('collect.deleteFromArchive')}
+              </Button>
             </div>
+            <label className={css.collectMediaToggle}>
+              <input type="checkbox" className={css.collectCheck} checked={props.withMedia} disabled={running} onChange={toggleMedia} />
+              <span className={css.paneHint}>{t('collect.withMedia')}</span>
+            </label>
           </>
         )}
       </section>
@@ -329,7 +353,19 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
             <div className={css.kpiBox}><span className={css.kpiLabel}>{t('import.metricAdded')}</span><span className={css.kpiValue}>{progress.added}</span></div>
             <div className={css.kpiBox}><span className={css.kpiLabel}>{t('collect.metricSkipped')}</span><span className={css.kpiValue}>{progress.skipped}</span></div>
           </div>
-          {progress.log.length > 0 && <pre className={css.collectLog}>{progress.log.map(line => t(line.key, line.vars)).join('\n')}</pre>}
+          {progress.log.length > 0 && (
+            <pre className={css.collectLog}>
+              {progress.log.map((line) => {
+                const vars = { ...line.vars }
+                if (line.key === 'collect.waitProgress') vars.activity = vars.activity ? t('collect.waitActivity') : ''
+                if (line.key === 'collect.logIngested') {
+                  const attached = typeof vars.attached === 'string' ? vars.attached : ''
+                  vars.attached = attached.startsWith('|') ? t('collect.logAttached', { attached: attached.slice(1) }) : ''
+                }
+                return t(line.key, vars)
+              }).join('\n')}
+            </pre>
+          )}
           <div className={css.rowActions}>
             {running && <Button variant="outline" size="sm" onClick={props.onCancel}>{t('collect.cancel')}</Button>}
             {!running && <Button variant="ghost" size="sm" onClick={props.onDismiss}>{t('collect.dismiss')}</Button>}

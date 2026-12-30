@@ -141,6 +141,29 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
     }
   }, [controller, showNotice, state.localAccount, t])
 
+  const handleExport = useCallback(async (users: readonly string[]): Promise<void> => {
+    const accountId = state.localAccount
+    if (accountId === null || accountId === '') return
+    const final = await controller.exportLocal(accountId, users, '')
+    if (final.status === 'done' && final.exportDir !== null) showNotice('success', t('collect.exportDone', { dir: final.exportDir }))
+    else if (final.status === 'error') {
+      const { key, vars } = collectErrorKey(final.error, final.error ?? t('error.unknown'))
+      showNotice('error', t(key, vars))
+    }
+  }, [controller, showNotice, state.localAccount, t])
+
+  const handleDelete = useCallback(async (users: readonly string[]): Promise<void> => {
+    const accountId = state.localAccount
+    if (accountId === null || accountId === '' || users.length === 0) return
+    if (!window.confirm(t('collect.deleteConfirm', { count: users.length }))) return
+    const removed = await controller.deleteThreads(accountId, users)
+    if (removed === undefined) showNotice('error', t('error.unknown'))
+    else {
+      showNotice('success', t('collect.deleteDone', { count: removed }))
+      controller.setLocalSelected([])
+    }
+  }, [controller, showNotice, state.localAccount, t])
+
   const handleToggleAnalysis = useCallback((): void => {
     void controller.analyze(state.analysisConvUid === state.selectedConvUid ? null : state.selectedConvUid)
   }, [controller, state.analysisConvUid, state.selectedConvUid])
@@ -155,6 +178,9 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
   const handleSelectLocal = useCallback((users: readonly string[]): void => { controller.setLocalSelected(users) }, [controller])
   const handleAcquireKeysClick = useCallback((): void => { void handleAcquireKeys() }, [handleAcquireKeys])
   const handleCollectClick = useCallback((users: readonly string[]): void => { void handleCollect(users) }, [handleCollect])
+  const handleExportClick = useCallback((users: readonly string[]): void => { void handleExport(users) }, [handleExport])
+  const handleDeleteClick = useCallback((users: readonly string[]): void => { void handleDelete(users) }, [handleDelete])
+  const handleWithMedia = useCallback((enabled: boolean): void => { controller.setWithMedia(enabled) }, [controller])
   const handleCancelCollect = useCallback((): void => { controller.cancelCollect() }, [controller])
   const handleDismissCollect = useCallback((): void => { controller.dismissCollect() }, [controller])
 
@@ -861,6 +887,11 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
               onSelectAll={handleSelectLocal}
               onAcquireKeys={handleAcquireKeysClick}
               onCollect={handleCollectClick}
+              onExport={handleExportClick}
+              onDelete={handleDeleteClick}
+              withMedia={state.withMedia}
+              onWithMedia={handleWithMedia}
+              exportRoot={state.exportRoot}
               onCancel={handleCancelCollect}
               onDismiss={handleDismissCollect}
               onNotify={showNotice}

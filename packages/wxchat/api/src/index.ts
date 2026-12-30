@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-schedule'
 import type {} from '@deepseek-ai/dsh-wxchat-core'
-import type { Attachment, Conversation, ConversationAnalysis, Digest, Filter, ImportBatch, ImportResult, Message, Overview, Upload } from '@deepseek-ai/dsh-wxchat-core/types'
+import type { Attachment, Conversation, ConversationAnalysis, DeleteResult, Digest, Filter, ImportBatch, ImportResult, MediaBytes, Message, Overview, Upload } from '@deepseek-ai/dsh-wxchat-core/types'
 import { isLoopbackHost } from '@deepseek-ai/dsh-host-webserver'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { detectMedia, localSpeech, transcribeLocal } from './media.ts'
@@ -162,6 +162,16 @@ export default class WxchatController extends TypertRemoteService {
   }
 
   /**
+   * Remove archived threads; the caller names the account scope.
+   * @param filter - Source, account and thread references.
+   * @returns How many threads were removed.
+   */
+  @Remote
+  deleteThreads(filter: Filter & { convUids: readonly string[] }): Promise<DeleteResult> {
+    return Promise.resolve().then(() => this.owner().archive.deleteThreads(filter))
+  }
+
+  /**
    * Change access from the owner panel only, never from a model tool.
    * @param enabled - Whether the current host may expose redacted results to models.
    * @returns The new state, reset when the service unloads.
@@ -199,10 +209,8 @@ export default class WxchatController extends TypertRemoteService {
    * @returns Bytes for a local preview.
    */
   @Remote
-  media(id: number): Promise<Uint8Array> {
-    return Promise.resolve().then(() => {
-      return checked(() => this.owner().archive.media(id).bytes)
-    })
+  media(id: number): Promise<MediaBytes> {
+    return Promise.resolve().then(() => ({ bytes: checked(() => this.owner().archive.media(id).bytes) }))
   }
 
   /**

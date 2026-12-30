@@ -862,7 +862,7 @@ def render_body(
     return f"[{label}] {text[:300]}"
 
 
-def export_account(plain_data: Path, account: str, out: Path, data_root: str | None):
+def export_account(plain_data: Path, account: str, out: Path, data_root: str | None, only: set | None = None):
     message_db = plain_data / "message.db"
     if not message_db.exists():
         print(f"[{account}] 缺少明文 message.db，跳过")
@@ -987,6 +987,8 @@ def export_account(plain_data: Path, account: str, out: Path, data_root: str | N
     bracket_msg = 0
 
     for cid, msgs in by_conv.items():
+        if only is not None and cid not in only:
+            continue
         try:
             name = conv_name(cid)
             safe = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name)[:40]

@@ -1,3 +1,8 @@
+/** Attachment bytes for local preview; wrapped because the Gateway only carries nested binary fields. */
+export interface MediaBytes {
+  bytes: Uint8Array
+}
+
 /** Application chosen explicitly on import. */
 export type Source = 'wechat' | 'wecom'
 
@@ -112,7 +117,7 @@ export interface Workbench {
   digest(filter: Filter): Promise<Digest>
   setAiEnabled(enabled: boolean): Promise<boolean>
   attach(input: Upload): Promise<Attachment>
-  media(id: number): Promise<Uint8Array>
+  media(id: number): Promise<MediaBytes>
   transcribe(id: number): Promise<string>
   scheduleDigest(hour: number, timeZone: string): Promise<string>
   analyze(filter: Filter): Promise<ConversationAnalysis>
@@ -190,6 +195,26 @@ export interface CollectRequest {
   accountId: string
   conversations: readonly string[]
   source?: Source | undefined
+  /** Export local images and voice with the thread and attach them to the archived messages. */
+  withMedia?: boolean | undefined
+}
+
+/** An export-to-disk request; `outDir` must be an absolute path under the Host's export root. */
+export interface ExportRequest {
+  accountId: string
+  conversations: readonly string[]
+  source?: Source | undefined
+  outDir: string
+}
+
+/** Result of removing threads from the archive. */
+export interface DeleteResult {
+  removed: number
+}
+
+/** Where exports may be written. */
+export interface ExportRoot {
+  root: string
 }
 
 /** The current WeCom account has no usable master key; the key file is named in the message. */
@@ -203,7 +228,8 @@ export type CollectorEvent =
   | { type: 'progress'; percent: number; found: number; dbs: number; elapsed: number }
   | { type: 'listProgress'; stage: 'wait' | 'dump' | 'decrypt'; percent: number; elapsed: number; detail: string; done: number; total: number }
   | { type: 'conversations'; conversations: LocalConversation[] }
-  | { type: 'conversation'; user: string; name: string; rows: number; added: number; updated: number; unchanged: number; rejected: number }
+  | { type: 'exported'; outDir: string }
+  | { type: 'conversation'; user: string; name: string; rows: number; added: number; updated: number; unchanged: number; rejected: number; attached?: number | undefined }
   | { type: 'skipped'; user: string; name: string; reason: string }
   | { type: 'done'; conversations: number; skipped: number; messages: number }
 
@@ -213,4 +239,7 @@ export interface Collector {
   listLocal(accountId: string, source: CollectorSource | undefined, signal: AbortSignal): AsyncIterable<CollectorEvent>
   acquireKeys(signal: AbortSignal): AsyncIterable<CollectorEvent>
   collectLocal(request: CollectRequest, signal: AbortSignal): AsyncIterable<CollectorEvent>
+  exportLocal(request: ExportRequest, signal: AbortSignal): AsyncIterable<CollectorEvent>
+  exportRoot(): Promise<ExportRoot>
+  deleteThreads(accountId: string, source: Source | undefined, conversations: readonly string[]): Promise<DeleteResult>
 }

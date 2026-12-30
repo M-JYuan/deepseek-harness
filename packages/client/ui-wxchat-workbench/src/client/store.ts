@@ -55,7 +55,7 @@ const IDLE_IMPORT: ImportProgress = {
 }
 
 const IDLE_COLLECT: CollectProgress = {
-  status: 'idle', phase: null, scanPercent: null, detail: '', total: 0, done: 0, skipped: 0, messages: 0, added: 0, updated: 0, unchanged: 0, rejected: 0, current: '', log: [],
+  status: 'idle', phase: null, scanPercent: null, detail: '', exportDir: null, total: 0, done: 0, skipped: 0, messages: 0, added: 0, updated: 0, unchanged: 0, rejected: 0, current: '', log: [],
 }
 
 /** Locale key of one collector phase. */
@@ -65,6 +65,13 @@ function phaseKey(phase: 'launch' | 'scan' | 'export' | 'ingest' | 'decrypt'): C
   if (phase === 'export') return 'collect.phaseExport'
   if (phase === 'decrypt') return 'collect.phaseDecrypt'
   return 'collect.phaseIngest'
+}
+
+/** Locale key of a collector phase for the progress card title. */
+export function phaseTitleKey(phase: CollectProgress['phase'], t: (key: 'collect.phaseList' | 'collect.phaseExportDisk', vars?: Record<string, unknown>) => string): string | undefined {
+  if (phase === 'list') return t('collect.phaseList')
+  if (phase === 'exportDisk') return t('collect.phaseExportDisk')
+  return undefined
 }
 
 /** Keep the newest `limit` log lines. */
@@ -111,6 +118,8 @@ function initialState(): WorkbenchState {
     collectorStatus: 'idle',
     collector: null,
     collectSource: 'wechat',
+    withMedia: true,
+    exportRoot: null,
     localStatus: 'idle',
     localAccount: null,
     localConversations: [],
@@ -841,7 +850,7 @@ export class WorkbenchController {
       this.pushNotice('error', errorText(result, 'Preview failed'))
       return false
     }
-    const url = this.blobUrls.create(attachment.id, result.value, attachment.mime)
+    const url = this.blobUrls.create(attachment.id, result.value.bytes, attachment.mime)
     this.patch({
       mediaBusyId: null,
       previews: {
@@ -944,6 +953,8 @@ export class WorkbenchController {
     }
     this.patch({ collectorStatus: 'ready', collector: result.value, collectorError: undefined,
       localAccount: this.state.localAccount ?? this.firstAccount(result.value, this.state.collectSource) })
+    const root = await settle(() => this.collector.exportRoot())
+    if (root?.ok) this.patch({ exportRoot: root.value.root })
   }
 
   /** Default local account of a source in a status value: the first WeCom account with a usable key, else the first. */
@@ -1043,7 +1054,8 @@ export class WorkbenchController {
       const name = frame.name || frame.user
       this.patch({ collectProgress: { ...p, phase: 'ingest', done: p.done + 1, messages: p.messages + frame.rows, added: p.added + frame.added,
         updated: p.updated + frame.updated, unchanged: p.unchanged + frame.unchanged, rejected: p.rejected + frame.rejected,
-        current: name, log: appendLog(p.log, { key: 'collect.logIngested', vars: { name, rows: frame.rows, added: frame.added } }) } })
+        current: name, log: appendLog(p.log, { key: 'collect.logIngested',
+          vars: { name, rows: frame.rows, added: frame.added, attached: frame.attached ? `|${frame.attached}` : '' } }) } })
       return
     }
     if (frame.type === 'progress') {
@@ -1053,7 +1065,7 @@ export class WorkbenchController {
     }
     if (frame.type === 'listProgress') {
       const key = frame.stage === 'wait' ? 'collect.waitProgress' : frame.stage === 'dump' ? 'collect.dumpProgress' : 'collect.decryptProgress'
-      const vars = frame.stage === 'wait' ? { elapsed: frame.elapsed, activity: frame.detail }
+      const vars = frame.stage === 'wait' ? { elapsed: frame.elapsed, activity: frame.detail ? 'yes' : '' }
         : frame.stage === 'dump' ? { index: frame.done + 1, count: frame.total, comm: frame.detail, percent: frame.percent }
           : { done: frame.done + 1, total: frame.total, db: frame.detail, percent: frame.percent }
       this.patch({ collectProgress: { ...p, phase: frame.stage === 'decrypt' ? 'decrypt' : p.phase ?? 'launch', scanPercent: frame.percent || null, detail: frame.detail,
@@ -1128,7 +1140,48 @@ export class WorkbenchController {
    * @returns The final progress snapshot.
    */
   collectLocal(accountId: string, users: readonly string[], source: Source = this.state.collectSource): Promise<CollectProgress> {
-    return this.runCollect(signal => this.collector.collectLocal({ accountId, conversations: users, source }, signal))
+    const { withMedia } = this.state
+    return this.runCollect(signal => this.collector.collectLocal({ accountId, conversations: users, source, withMedia }, signal))
+  }
+
+  /** Toggle whether collection also exports local images and voice into the archive. */
+  setWithMedia(enabled: boolean): void {
+    this.patch({ withMedia: enabled })
+  }
+
+  /**
+   * Export threads to HTML with media under the export root.
+   * @param accountId - Local account directory name.
+   * @param users - Thread usernames.
+   * @param subDir - Subdirectory of the export root, or '' for the root itself.
+   * @param source - Source; defaults to the active source.
+   * @returns The final progress snapshot, with `exportDir` set on success.
+   */
+  exportLocal(
+    accountId: string, users: readonly string[], subDir: string, source: Source = this.state.collectSource,
+  ): Promise<CollectProgress> {
+    return this.runCollect(signal => this.collector.exportLocal({ accountId, conversations: users, source, outDir: subDir }, signal), {
+      initial: { phase: 'exportDisk', log: [{ key: 'collect.phaseExportDisk' }] },
+      onFrame: (frame) => {
+        if (frame.type === 'exported') this.patch({ collectProgress: { ...this.state.collectProgress, exportDir: frame.outDir } })
+      },
+    })
+  }
+
+  /**
+   * Remove threads from the archive.
+   * @param accountId - Local account directory name.
+   * @param users - Thread usernames.
+   * @param source - Source; defaults to the active source.
+   * @returns How many threads were removed, or `undefined` on failure.
+   */
+  async deleteThreads(
+    accountId: string, users: readonly string[], source: Source = this.state.collectSource,
+  ): Promise<number | undefined> {
+    const result = await settle(() => this.collector.deleteThreads(accountId, source, users))
+    if (result === undefined || !result.ok) return undefined
+    await this.refreshAll()
+    return result.value.removed
   }
 
   /** Abort the active key acquisition or collection. */

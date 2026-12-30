@@ -24,6 +24,8 @@ export interface Config {
   graceMs: number
   /** Maximum retained runtime diagnostic bytes. */
   maxLogBytes: number
+  /** Absolute directory that exports may be written into; created on first use. */
+  exportRoot: string
 }
 
 /** Validate deployment-varying runtime choices at plugin activation. */
@@ -38,4 +40,5 @@ export const Config: z<Partial<Config>, Config> = z.object({
   collectTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(1_800_000),
   graceMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(5_000),
   maxLogBytes: z.number().min(1_024).default(65_536),
+  exportRoot: z.string().min(1).default('~/微信聊天导出'),
 })

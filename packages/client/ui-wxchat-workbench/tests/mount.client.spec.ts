@@ -37,6 +37,9 @@ async function createBench(options: { activePanelId?: string | null; mountedSess
           listLocal: async function* () { yield { type: 'conversations' as const, conversations: [] } },
           acquireKeys: async function* () {},
           collectLocal: async function* () {},
+          exportLocal: async function* () { yield { type: 'exported' as const, outDir: '/tmp' } },
+          exportRoot: async () => ({ ok: true, value: { root: '/tmp' } }),
+          deleteThreads: async () => ({ ok: true, value: { removed: 0 } }),
         }
         const withdrawCollector: () => void = ctx.provide('remote:wxchatCollector', collectorFace as never)
         return async () => { withdrawCollector(); await unmount() }
@@ -55,7 +58,7 @@ async function createBench(options: { activePanelId?: string | null; mountedSess
         digest: async () => ({ ok: true, value: { total: 0, conversations: [], items: [] } }),
         setAiEnabled: async (enabled: boolean) => ({ ok: true, value: enabled }),
         attach: async () => ({ ok: true, value: { id: 1, name: 'a.png', mime: 'image/png' } }),
-        media: async () => ({ ok: true, value: new Uint8Array() }),
+        media: async () => ({ ok: true, value: { bytes: new Uint8Array() } }),
         transcribe: async () => ({ ok: true, value: '' }),
         scheduleDigest: async () => ({ ok: true, value: 'sched-1' }),
       } as never)

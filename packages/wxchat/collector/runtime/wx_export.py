@@ -8,7 +8,9 @@
   status                                    环境、微信安装/运行状态、账号、密钥覆盖、镜像、wxkit
   keys [--progress]                         抓取数据库密钥（要求微信已完全退出；会临时启动微信，扫码或自动登录）
   list   --account <id> [--source wechat|wecom]   列出该账号本地会话（消息数、最近时间、类型、昵称）
-  collect --account <id> [--source wechat|wecom] --conversations a,b --out <dir> [--progress]
+  collect --account <id> [--source wechat|wecom] --conversations a,b --out <dir> [--with-media] [--progress]
+  export  --account <id> [--source wechat|wecom] --conversations a,b --out <dir> [--progress]
+                                            导出所选会话为 HTML + 解密媒体 + 可播放语音（个人微信）/ HTML+TXT+CSV（企业微信）
                                             刷新镜像 → wxkit 导出 JSONL → 转为工作台行 → 每个会话一个分片文件
 
 环境变量：WX_EXPORT_HOME 工作目录（密钥、转储、报告、镜像；默认脚本目录）· WXKIT_BIN wxkit 路径 · WX_EXPORT_MIRROR 镜像目录
@@ -324,18 +326,23 @@ def to_hub_row(r, account):
             "isSelf": bool(r.get("is_self")), "type": kind, "text": text[:65536]}
 
 
-def export_one(wxkit, account, conv, out_dir, seq):
-    """返回 (事件字典)。wxkit 原生 JSONL → 工作台行 → out_dir/<seq>.jsonl。"""
+def export_one(wxkit, account, conv, out_dir, seq, with_media=False):
+    """返回 (事件字典)。wxkit 原生 JSONL → 工作台行 → out_dir/<seq>.jsonl；带媒体时写出 <seq>_assets/ 与 <seq>.media.json。"""
     with tempfile.TemporaryDirectory() as td:
         src = Path(td) / "wxkit.jsonl"
-        r = subprocess.run([wxkit, "--wechat-data-dir", str(wxmirror.MIRROR_ROOT / "xwechat_files"), "--wxid", account,
-                            "--no-interactive", "messages", "export", "--chat", conv["user"], "--format", "jsonl",
-                            "--out", str(src), "--json"], capture_output=True, text=True, timeout=600)
+        args = [wxkit, "--wechat-data-dir", str(wxmirror.MIRROR_ROOT / "xwechat_files"), "--wxid", account,
+                "--no-interactive", "messages", "export", "--chat", conv["user"], "--format", "jsonl", "--out", str(src), "--json"]
+        if with_media:
+            args.append("--with-media")
+        r = subprocess.run(args, capture_output=True, text=True, timeout=600)
         if r.returncode != 0 or not src.exists():
             err = (r.stderr or r.stdout).strip().splitlines()
             return {"type": "skipped", "user": conv["user"], "name": conv["name"],
                     "reason": "没有消息表（系统占位会话）" if "chat_not_found" in (r.stderr + r.stdout) else (err[0][:160] if err else f"wxkit 退出码 {r.returncode}")}
         dst = out_dir / f"{seq:05d}.jsonl"
+        media = {}          # msgId → [{file, kind}]
+        assets_src = Path(td) / "wxkit_assets"
+        assets_dst = out_dir / f"{seq:05d}_assets"
         total = 0
         with src.open(encoding="utf-8", errors="replace") as fi, dst.open("w", encoding="utf-8") as fo:
             for line in fi:
@@ -343,18 +350,34 @@ def export_one(wxkit, account, conv, out_dir, seq):
                 if not line:
                     continue
                 try:
-                    obj = to_hub_row(json.loads(line), account)
+                    raw = json.loads(line)
+                    obj = to_hub_row(raw, account)
                 except json.JSONDecodeError:
                     obj = None
                 if obj is None:
                     continue
+                m = raw.get("media") if with_media else None
+                if isinstance(m, dict) and m.get("status") == "available" and m.get("relative_path"):
+                    rel = Path(m["relative_path"])
+                    srcf = Path(td) / rel
+                    if srcf.exists():
+                        assets_dst.mkdir(exist_ok=True)
+                        dstf = assets_dst / rel.name
+                        if not dstf.exists():
+                            shutil.move(str(srcf), str(dstf))
+                        media.setdefault(obj["msgId"], []).append({"file": str(dstf), "kind": m.get("type", "image")})
                 fo.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029") + "\n")
                 total += 1
+        if media:
+            (out_dir / f"{seq:05d}.media.json").write_text(json.dumps(media, ensure_ascii=False))
         if total == 0:
             dst.unlink(missing_ok=True)
             return {"type": "skipped", "user": conv["user"], "name": conv["name"], "reason": "没有可导入的消息"}
-        return {"type": "conversation", "user": conv["user"], "name": conv["name"], "rows": total,
-                "file": str(dst), "sourceRows": conv["rows"]}
+        ev = {"type": "conversation", "user": conv["user"], "name": conv["name"], "rows": total,
+              "file": str(dst), "sourceRows": conv["rows"]}
+        if media:
+            ev["media"] = str(out_dir / f"{seq:05d}.media.json")
+        return ev
 
 
 def cmd_collect(args):
@@ -374,7 +397,7 @@ def cmd_collect(args):
     out_dir.mkdir(parents=True, exist_ok=True)
     done = skipped = messages = 0
     with ThreadPoolExecutor(max_workers=4) as ex:
-        futs = [(c, ex.submit(export_one, wxkit["path"], args.account, c, out_dir, i + 1)) for i, c in enumerate(convs)]
+        futs = [(c, ex.submit(export_one, wxkit["path"], args.account, c, out_dir, i + 1, args.with_media)) for i, c in enumerate(convs)]
         for c, f in futs:
             try:
                 ev = f.result()
@@ -389,6 +412,120 @@ def cmd_collect(args):
                 emit(ev)
     result({"type": "done", "account": args.account, "conversations": done, "skipped": skipped, "messages": messages,
             "outDir": str(out_dir)})
+
+
+# ───────────────────────── 导出到磁盘 ─────────────────────────
+def wecom_export(args):
+    """企业微信：复用 wxwork_export.export_account（HTML/TXT/CSV/JSONL + Cache 媒体），按会话筛选。"""
+    import wxwork
+    _data, _master, plain = wecom_ready(args.account)
+    convs = wxwork.list_conversations(plain, args.account)
+    only = set(args.conversations.split(",")) if args.conversations else None
+    if only is not None:
+        convs = [c for c in convs if c["user"] in only]
+    if args.progress:
+        emit({"type": "phase", "phase": "export", "total": len(convs)})
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    with contextlib.redirect_stdout(sys.stderr):
+        import wxwork_export as we
+    r = we.export_account(plain, args.account, out, None, only=only)
+    n = r["conversations"] if r else 0
+    if args.progress:
+        for c in convs:
+            emit({"type": "conversation", "user": c["user"], "name": c["name"], "rows": c["rows"], "file": ""})
+    result({"type": "done", "account": args.account, "conversations": n, "skipped": len(convs) - n, "messages": r["messages"] if r else 0, "outDir": str(out)})
+
+
+def cmd_export(args):
+    """把所选会话导出为 HTML（含解密媒体、可播放语音）到 --out。个人微信走 wxkit；企业微信走 wxwork_export。"""
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    if args.source == "wecom":
+        return wecom_export(args)
+    wxkit = find_wxkit()
+    if not wxkit:
+        fail(EXIT_WXKIT, "找不到 wxkit。")
+    ensure_mirror(args.account)
+    convs = list_conversations(args.account, wxkit["path"])
+    if args.conversations:
+        want = set(args.conversations.split(","))
+        convs = [c for c in convs if c["user"] in want]
+    if args.progress:
+        emit({"type": "phase", "phase": "export", "total": len(convs)})
+    decoder = ensure_decoder()
+    done = skipped = 0
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [(c, ex.submit(export_html_one, wxkit["path"], args.account, c, out, decoder)) for i, c in enumerate(convs)]
+        for c, f in futs:
+            try:
+                n = f.result()
+            except Exception as e:  # noqa: BLE001
+                n = -1
+                if args.progress:
+                    emit({"type": "skipped", "user": c["user"], "name": c["name"], "reason": f"{type(e).__name__}: {e}"[:160]})
+            if n >= 0:
+                done += 1
+                if args.progress:
+                    emit({"type": "conversation", "user": c["user"], "name": c["name"], "rows": n, "file": ""})
+            else:
+                skipped += 1
+    result({"type": "done", "account": args.account, "conversations": done, "skipped": skipped, "messages": 0, "outDir": str(out)})
+
+
+def safe_name(s):
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", s)[:40]
+
+
+def export_html_one(wxkit, account, conv, out, decoder):
+    fn = f"{safe_name(conv['name'] or conv['user'])}__{conv['user'].replace('@', '_')}.html"
+    dst = out / fn
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "wxkit.html"
+        r = subprocess.run([wxkit, "--wechat-data-dir", str(wxmirror.MIRROR_ROOT / "xwechat_files"), "--wxid", account,
+                            "--no-interactive", "messages", "export", "--chat", conv["user"], "--format", "html",
+                            "--out", str(src), "--with-media", "--json"], capture_output=True, text=True, timeout=600)
+        if r.returncode != 0 or not src.exists():
+            raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[0][:160] if (r.stderr or r.stdout).strip() else f"wxkit {r.returncode}")
+        assets_src = Path(td) / f"{src.stem}_assets"
+        assets_dst = out / f"{dst.stem}_assets"
+        if assets_src.is_dir():
+            if assets_dst.exists():
+                shutil.rmtree(assets_dst)
+            shutil.move(str(assets_src), str(assets_dst))
+        html = src.read_text(encoding="utf-8", errors="replace")
+        try:
+            n = int(json.loads(r.stdout).get("count", 0))
+        except (json.JSONDecodeError, AttributeError):
+            n = 0
+    # 语音 silk → mp3，并把链接改为可播放
+    if decoder and assets_dst.is_dir():
+        for p in assets_dst.glob("*.silk"):
+            mp3 = p.with_suffix(".mp3")
+            if mp3.exists():
+                continue
+            subprocess.run([decoder, p.name, p.with_suffix(".pcm").name], cwd=p.parent, capture_output=True)
+            pcm = p.with_suffix(".pcm")
+            if pcm.exists() and pcm.stat().st_size > 0:
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(pcm), "-b:a", "48k", str(mp3)], capture_output=True)
+            pcm.unlink(missing_ok=True)
+        if any(assets_dst.glob("*.mp3")):
+            html = html.replace(".silk", ".mp3")
+            html = re.sub(r'<a href="([^"]+\.mp3)">语音文件</a>',
+                          lambda m: f'<audio controls preload="none" src="{m.group(1)}" style="height:28px;vertical-align:middle"></audio>', html)
+    dst.write_text(html, encoding="utf-8")
+    return n
+
+
+def ensure_decoder():
+    """SILK v3 解码器：优先用系统已有的（wechat-export 编译过的），否则返回 None（语音保留 .silk）。"""
+    exe = os.environ.get("SILK_DECODER") or shutil.which("silk-decoder")
+    if exe:
+        return exe
+    for cand in (Path.home() / "Projects" / "wechat-export" / "bin" / "silk-decoder",):
+        if cand.exists():
+            return str(cand)
+    return None
 
 
 # ───────────────────────── 企业微信 ─────────────────────────
@@ -472,9 +609,16 @@ def main(argv):
     c.add_argument("--conversations", help="逗号分隔的用户名；省略即全部")
     c.add_argument("--out", required=True)
     c.add_argument("--progress", action="store_true")
+    c.add_argument("--with-media", action="store_true", help="同时导出本地图片/视频/语音（个人微信）")
+    e = sub.add_parser("export")
+    e.add_argument("--account", required=True)
+    e.add_argument("--source", choices=("wechat", "wecom"), default="wechat")
+    e.add_argument("--conversations")
+    e.add_argument("--out", required=True)
+    e.add_argument("--progress", action="store_true")
     args = ap.parse_args(argv)
     try:
-        {"status": cmd_status, "keys": cmd_keys, "list": cmd_list, "collect": cmd_collect}[args.cmd](args)
+        {"status": cmd_status, "keys": cmd_keys, "list": cmd_list, "collect": cmd_collect, "export": cmd_export}[args.cmd](args)
     except SystemExit:
         raise
     except Exception as e:  # noqa: BLE001  任何未预料错误都以结构化形式报告

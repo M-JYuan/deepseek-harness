@@ -1,5 +1,5 @@
 /** Stand-in for runtime/wx_export.py: same line protocol, driven by argv and FIXTURE_* environment. */
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const emit = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`)
@@ -34,9 +34,22 @@ switch (args[0]) {
     emit({ type: 'done', coverage: { databases: 3, keyed: 3, messageDatabases: 1, messageKeyed: 1, missing: [] } })
     break
   }
+  case 'export': {
+    const out = value('--out')
+    const only = value('--conversations')
+    const wanted = only === undefined ? ['group@chatroom', 'peer'] : only.split(',')
+    emit({ type: 'phase', phase: 'export', total: wanted.length })
+    for (const user of wanted) {
+      writeFileSync(join(out, `${user}.html`), '<html></html>')
+      emit({ type: 'conversation', user, name: user, rows: 1, file: join(out, `${user}.html`), sourceRows: 1 })
+    }
+    emit({ type: 'done', account, conversations: wanted.length, skipped: 0, messages: 0, outDir: out })
+    break
+  }
   case 'collect': {
     const out = value('--out')
     const only = value('--conversations')
+    const withMedia = args.includes('--with-media')
     const wanted = only === undefined ? ['group@chatroom', 'peer', 'placeholder'] : only.split(',')
     emit({ type: 'phase', phase: 'export', total: wanted.length })
     if (Number(process.env.FIXTURE_COLLECT_DELAY_MS ?? 0) > 0) await new Promise(resolve => setTimeout(resolve, Number(process.env.FIXTURE_COLLECT_DELAY_MS)))
@@ -44,7 +57,13 @@ switch (args[0]) {
       const file = join(out, `${String(n).padStart(5, '0')}.jsonl`)
       writeFileSync(file, Array.from({ length: rows }, (_, i) => JSON.stringify({ source, accountId: account, convId: user, convName: name,
         msgId: `${user}-${i}`, timestamp: 1750000000 + i, senderName: i % 2 ? '我' : '甲', isSelf: Boolean(i % 2), type: 'text', text: `消息 ${i}` })).join('\n') + '\n')
-      emit({ type: 'conversation', user, name, rows, file, sourceRows: rows })
+      if (withMedia) {
+        mkdirSync(join(out, `${String(n).padStart(5, '0')}_assets`), { recursive: true })
+        const png = join(out, `${String(n).padStart(5, '0')}_assets`, 'pixel.png')
+        writeFileSync(png, Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c636000020000050001e2265c590000000049454e44ae426082', 'hex'))
+        writeFileSync(join(out, `${String(n).padStart(5, '0')}.media.json`), JSON.stringify({ [`${user}-0`]: [{ file: png, kind: 'image' }], 'orphan-id': [{ file: png, kind: 'image' }] }))
+      }
+      emit({ type: 'conversation', user, name, rows, file, sourceRows: rows, ...(withMedia ? { media: join(out, `${String(n).padStart(5, '0')}.media.json`) } : {}) })
     }
     if (wanted.includes('group@chatroom')) shard('group@chatroom', '项目组', 600, 1)
     if (wanted.includes('peer')) shard('peer', 'peer', 3, 2)

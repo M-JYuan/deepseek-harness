@@ -4,7 +4,7 @@ import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type {} from '@deepseek-ai/dsh-wxchat-collector/types'
 import { buildReferenceDraft, isDeepLinkedSessionUrl, splitHighlightSegments, WXCHAT_TOOL_NAMES } from '../src/client/draft.ts'
 import { WorkbenchController } from '../src/client/store.ts'
-import type { Conversation, Digest, Message, Overview, Source, WxchatCollectorRemote, WxchatRemote } from '../src/client/types.ts'
+import type { Conversation, Digest, ExportRequest, Message, Overview, Source, WxchatCollectorRemote, WxchatRemote } from '../src/client/types.ts'
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
 const WAV_BYTES = new Uint8Array([
@@ -69,7 +69,7 @@ function fakeRemote(): { [K in keyof WxchatRemote]: ReturnType<typeof vi.fn<Wxch
     digest: vi.fn(async () => ({ ok: true as const, value: digest })),
     setAiEnabled: vi.fn(async (enabled: boolean) => ({ ok: true as const, value: enabled })),
     attach: vi.fn(async () => ({ ok: true as const, value: { id: 10, name: 'clip.wav', mime: 'audio/wav' } })),
-    media: vi.fn(async () => ({ ok: true as const, value: WAV_BYTES })),
+    media: vi.fn(async () => ({ ok: true as const, value: { bytes: WAV_BYTES } })),
     transcribe: vi.fn(async () => ({ ok: true as const, value: '合成语音转写结果' })),
     scheduleDigest: vi.fn(async () => ({ ok: true as const, value: 'sched-001' })),
     analyze: vi.fn(async () => ({ ok: true as const, value: analysis })),
@@ -108,6 +108,13 @@ function fakeCollector(overrides: Partial<WxchatCollectorRemote> = {}): WxchatCo
       yield { type: 'skipped' as const, user: 'peer', name: 'peer', reason: '没有消息表（系统占位会话）' }
       yield { type: 'done' as const, conversations: 1, skipped: 1, messages: 600 }
     }),
+    exportRoot: vi.fn(async () => ({ ok: true as const, value: { root: '/export-root' } })),
+    exportLocal: vi.fn((_request: ExportRequest) => (async function* () {
+      yield { type: 'phase' as const, phase: 'export' as const, total: 1 }
+      yield { type: 'conversation' as const, user: 'peer', name: 'peer', rows: 3, added: 0, updated: 0, unchanged: 0, rejected: 0 }
+      yield { type: 'exported' as const, outDir: '/export-root/html' }
+    })()),
+    deleteThreads: vi.fn(async () => ({ ok: true as const, value: { removed: 1 } })),
     ...overrides,
   }
 }
@@ -471,7 +478,7 @@ describe('workbench helpers and controller', () => {
     const ctrl = new WorkbenchController(remote, collector)
     try {
       const final = await ctrl.collectLocal('wxid_local', ['group@chatroom'])
-      expect(collector.collectLocal).toHaveBeenCalledWith({ accountId: 'wxid_local', conversations: ['group@chatroom'], source: 'wechat' }, expect.any(AbortSignal))
+      expect(collector.collectLocal).toHaveBeenCalledWith({ accountId: 'wxid_local', conversations: ['group@chatroom'], source: 'wechat', withMedia: true }, expect.any(AbortSignal))
       expect(final).toMatchObject({ status: 'done', done: 1, skipped: 1, messages: 600, added: 590, unchanged: 10 })
       expect(final.log.map(line => line.key)).toEqual(['collect.phaseExport', 'collect.logIngested', 'collect.logSkipped'])
       expect(remote.overview).toHaveBeenCalled()

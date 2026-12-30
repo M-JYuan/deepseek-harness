@@ -37,6 +37,7 @@ kind: "package-reference"
 | `collectTimeoutMs` | `1800000` | 一次取密钥或采集的超时。 |
 | `graceMs` | `5000` | 托管进程终止的宽限期。 |
 | `maxLogBytes` | `65536` | 保留的运行时诊断字节数。 |
+| `exportRoot` | `~/微信聊天导出` | 允许写入导出文件的目录。 |
 
 <a id="remote-methods"></a>
 ## Remote 方法
@@ -46,7 +47,9 @@ kind: "package-reference"
 - `status()` 报告运行时版本、微信安装与进程数、本地账号、密钥覆盖和 wxkit 版本，不触碰聊天数据。其 `wecom` 段列出企业微信账号及各自的主密钥状态。
 - `listLocal(accountId, source?)` 列出可导出的会话及其消息数、最近活动时间、是否仍在会话列表；首次调用会解密镜像。`source` 为 `wechat`（默认）或 `wecom`。
 - `acquireKeys(signal)` 在运行时启动微信、等待登录、转储内存并验证密钥期间逐帧推送进度。必须先退出微信（否则为 `wxchat-collector/wechat-running`）。
-- `collectLocal(request, signal)` 每导出并入库一个会话推送一帧，最后推送 `done`。`conversations` 为空表示全部会话；`request.source` 选择 `wechat`（默认）或 `wecom`。
+- `collectLocal(request, signal)` 每导出并入库一个会话推送一帧，最后推送 `done`。`conversations` 为空表示全部会话；`request.source` 选择 `wechat`（默认）或 `wecom`；`request.withMedia` 同时导出本地图片和语音（个人微信）并挂到归档消息上，每帧报告 `attached`。
+- `exportLocal(request, signal)` 把所选会话导出为 HTML 及解密媒体、可播放语音（个人微信）或 HTML/TXT/CSV/JSONL（企业微信），写入 `outDir`（必须位于 `exportRoot()` 之内），以 `exported` 结束。
+- `deleteThreads(accountId, source, conversations)` 从归档移除会话及其附件。
 
 失败分类为 `wxchat-collector/unavailable`（运行时、wxkit 或微信缺失）、`wxchat-collector/wechat-running`、`wxchat-collector/keys-missing`、`wxchat-collector/busy`（同时只允许一个任务）和 `wxchat-collector/failed`。
 
@@ -81,7 +84,7 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 
 - 取密钥要求微信已退出且登录成功；客户端仍在运行时返回 `wxchat-collector/wechat-running`，不产生部分结果。
-- 不采集附件；图片和语音留在解密镜像中，可在工作台手动附加到消息。
+- 企业微信采集不挂载附件；个人微信采集会挂载不超过 4 MiB 的图片和语音，其他类型跳过。
 - 运行时支持 `/opt/wechat/wechat` 的原生 Linux 微信 4.1 客户端与基于 Wine 的企业微信 5.x 客户端；企业微信主密钥须按账号提供。
 
 <a id="dev-note"></a>

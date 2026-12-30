@@ -13,6 +13,7 @@ export interface ConversationShardEvent {
   readonly rows: number
   readonly sourceRows: number
   readonly file: string
+  readonly media?: string | undefined
 }
 
 /** Runtime progress frames; every conversation frame names the shard it wrote. */
@@ -109,8 +110,9 @@ export function parseEvent(frame: Record<string, unknown>): RuntimeEvent | undef
     case 'conversation': {
       const file = string(frame.file)
       if (file === '') return undefined
+      const media = string(frame.media)
       return { type: 'conversation', user: string(frame.user), name: string(frame.name), rows: number(frame.rows),
-        sourceRows: number(frame.sourceRows), file }
+        sourceRows: number(frame.sourceRows), file, ...(media === '' ? {} : { media }) }
     }
     case 'progress': {
       const stage = frame.stage
