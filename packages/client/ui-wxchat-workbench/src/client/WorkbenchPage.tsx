@@ -152,17 +152,21 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
     }
   }, [controller, showNotice, state.localAccount, t])
 
-  const handleDelete = useCallback(async (users: readonly string[]): Promise<void> => {
+  const [deletePending, setDeletePending] = useState<readonly string[] | null>(null)
+  const handleCloseDelete = useCallback((): void => { setDeletePending(null) }, [])
+  const handleDeleteConfirm = useCallback((): void => {
+    const users = deletePending ?? []
     const accountId = state.localAccount
+    setDeletePending(null)
     if (accountId === null || accountId === '' || users.length === 0) return
-    if (!window.confirm(t('collect.deleteConfirm', { count: users.length }))) return
-    const removed = await controller.deleteThreads(accountId, users)
-    if (removed === undefined) showNotice('error', t('error.unknown'))
-    else {
-      showNotice('success', t('collect.deleteDone', { count: removed }))
-      controller.setLocalSelected([])
-    }
-  }, [controller, showNotice, state.localAccount, t])
+    void controller.deleteThreads(accountId, users).then((outcome) => {
+      if ('error' in outcome) showNotice('error', t('collect.deleteFailed', { error: outcome.error }))
+      else {
+        showNotice('success', t('collect.deleteDone', { count: outcome.removed }))
+        controller.setLocalSelected([])
+      }
+    })
+  }, [controller, deletePending, showNotice, state.localAccount, t])
 
   const handleToggleAnalysis = useCallback((): void => {
     void controller.analyze(state.analysisConvUid === state.selectedConvUid ? null : state.selectedConvUid)
@@ -179,7 +183,7 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
   const handleAcquireKeysClick = useCallback((): void => { void handleAcquireKeys() }, [handleAcquireKeys])
   const handleCollectClick = useCallback((users: readonly string[]): void => { void handleCollect(users) }, [handleCollect])
   const handleExportClick = useCallback((users: readonly string[]): void => { void handleExport(users) }, [handleExport])
-  const handleDeleteClick = useCallback((users: readonly string[]): void => { void handleDelete(users) }, [handleDelete])
+  const handleDeleteClick = useCallback((users: readonly string[]): void => { setDeletePending(users) }, [])
   const handleWithMedia = useCallback((enabled: boolean): void => { controller.setWithMedia(enabled) }, [controller])
   const handleCancelCollect = useCallback((): void => { controller.cancelCollect() }, [controller])
   const handleDismissCollect = useCallback((): void => { controller.dismissCollect() }, [controller])
@@ -934,6 +938,22 @@ export function WorkbenchPage({ controller, useWorkbench, onSendDraft, t }: Work
           onNotify={showNotice}
         />
       </div>
+
+      <Modal
+        open={deletePending !== null}
+        onClose={handleCloseDelete}
+        title={t('collect.deleteTitle')}
+        description={t('collect.deleteDesc', { count: deletePending?.length ?? 0 })}
+        closeLabel={t('collect.cancelBtn')}
+        footer={(
+          <div className={css.rowActions}>
+            <Button variant="ghost" size="sm" onClick={handleCloseDelete}>{t('collect.cancelBtn')}</Button>
+            <Button variant="primary" size="sm" onClick={handleDeleteConfirm}>{t('collect.deleteConfirmBtn')}</Button>
+          </div>
+        )}
+      >
+        {null}
+      </Modal>
 
       <Modal
         open={scheduleOpen}

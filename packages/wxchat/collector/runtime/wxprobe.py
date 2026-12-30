@@ -116,13 +116,21 @@ def dump_process(pid, idx):
         fd = os.open(f"/proc/{pid}/mem", os.O_RDONLY)
     except OSError as ex:
         return comm, -1, str(ex)
+    try:
+        return _dump_body(fd, pid, comm, out, idx)
+    finally:
+        os.close(fd)
+
+
+def _dump_body(fd, pid, comm, out, idx):
     maps = Path(f"/proc/{pid}/maps").read_text().splitlines()
     segments, total, zeros = [], 0, 0
     readable = sum(int(l.split()[0].split("-")[1], 16) - int(l.split()[0].split("-")[0], 16)
                    for l in maps if l.split()[1].startswith("r") and not (l.split(None, 5)[5] if len(l.split(None, 5)) > 5 else "").startswith(SKIP_PREFIX)
                    and int(l.split()[0].split("-")[1], 16) - int(l.split()[0].split("-")[0], 16) <= 4 << 30)
     scanned_bytes = 0
-    with open(out, "wb") as fo:
+    fod = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fod, "wb") as fo:
         for line in maps:
             parts = line.split(None, 5)
             perms = parts[1]
@@ -248,7 +256,8 @@ def capture():
     if running:
         print(f"检测到微信仍在运行: {running}，请先完全退出微信再运行探针。")
         return 1
-    DUMP_DIR.mkdir(parents=True, exist_ok=True)
+    DUMP_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(DUMP_DIR, 0o700)
     for f in DUMP_DIR.iterdir():
         f.unlink()
     token = f"{os.getpid()}-{time.time_ns()}"
@@ -259,43 +268,48 @@ def capture():
                              stderr=subprocess.DEVNULL)
     print(f"已启动微信 (pid={child.pid})。若弹出二维码请扫码登录；若自动登录则无需操作。")
     sys.stdout.flush()
-    if sys.stdin.isatty():
-        try:
-            input(">>> 登录完成看到会话列表后等约 5 秒，再按回车开始转储…")
-            time.sleep(3)
-        except EOFError:
-            wait_for_db_activity(child, t0)
-    else:
-        wait_for_db_activity(child, t0)
-    members = session_members(token, child.pid)
-    print(f"会话进程 {members}，开始转储内存...")
-    with open(INDEX, "w") as idx:
-        for n_done, pid in enumerate(members):
-            if DUMP_PROGRESS:
-                DUMP_PROGRESS({"stage": "dump", "pid": pid, "comm": read_comm(pid), "index": n_done, "count": len(members), "percent": 0.0})
-            try:
-                comm, total, zeros = dump_process(pid, idx)
-                if total < 0:
-                    print(f"  pid={pid:<8} {comm:<14} 跳过（不可读，非本进程后代: {zeros}）")
-                else:
-                    print(f"  pid={pid:<8} {comm:<14} 转储 {total / 1e6:7.0f} MB  (跳过全零 {zeros / 1e6:.0f} MB)")
-            except Exception as ex:  # noqa: BLE001
-                print(f"  pid={pid}: 转储失败: {ex}")
     try:
-        os.killpg(child.pid, signal.SIGTERM)
-    except OSError:
-        pass
-    for _ in range(25):
-        if child.poll() is not None and not session_members(token, child.pid):
-            break
-        time.sleep(0.2)
-    for p in session_members(token, child.pid):
+        if sys.stdin.isatty():
+            try:
+                input(">>> 登录完成看到会话列表后等约 5 秒，再按回车开始转储…")
+                time.sleep(3)
+            except EOFError:
+                if not wait_for_db_activity(child, t0):
+                    raise RuntimeError("微信主进程在等待登录期间退出")
+        else:
+            if not wait_for_db_activity(child, t0):
+                raise RuntimeError("微信主进程在等待登录期间退出（可能未自动登录或启动失败）")
+        members = session_members(token, child.pid)
+        print(f"会话进程 {members}，开始转储内存...")
+        with open(INDEX, "w") as idx:
+            for n_done, pid in enumerate(members):
+                if DUMP_PROGRESS:
+                    DUMP_PROGRESS({"stage": "dump", "pid": pid, "comm": read_comm(pid), "index": n_done, "count": len(members), "percent": 0.0})
+                try:
+                    comm, total, zeros = dump_process(pid, idx)
+                    if total < 0:
+                        print(f"  pid={pid:<8} {comm:<14} 跳过（不可读，非本进程后代: {zeros}）")
+                    else:
+                        print(f"  pid={pid:<8} {comm:<14} 转储 {total / 1e6:7.0f} MB  (跳过全零 {zeros / 1e6:.0f} MB)")
+                except Exception as ex:  # noqa: BLE001
+                    print(f"  pid={pid}: 转储失败: {ex}")
+    finally:
+        # 无论转储是否成功，都关闭临时启动的微信：SIGTERM → 等待 → SIGKILL
         try:
-            os.kill(p, signal.SIGKILL)
+            os.killpg(child.pid, signal.SIGTERM)
         except OSError:
             pass
-    child.wait()
-    print("临时微信已关闭。")
+        for _ in range(25):
+            if child.poll() is not None and not session_members(token, child.pid):
+                break
+            time.sleep(0.2)
+        for p in session_members(token, child.pid):
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+        child.wait()
+        print("临时微信已关闭。")
     return 0
 
 # ---------------------------------------------------------------- 分析：验证与候选
@@ -500,6 +514,21 @@ def iter_chunks(path):
             yield base, chunk
             base += CHUNK
 
+def _write_private(path, text):
+    """以 0600 写文本（先按权限建文件，避免 umask 导致 0644）。"""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+
+
+_HEX_RUN = re.compile(r"[0-9a-fA-F]{40,}")
+
+
+def _redact_context(ctx):
+    """报告里只保留掩码名与偏移，抹掉任何 ≥40 位 hex 的 blob（可能含完整密钥）。"""
+    return _HEX_RUN.sub("<redacted>", ctx) if isinstance(ctx, str) else ctx
+
+
 def analyze():
     dbs = load_dbs()
     print(f"目标数据库 {len(dbs)} 个（账号 {dbs[0]['wxid'] if dbs else '-'}）")
@@ -569,14 +598,14 @@ def analyze():
     if not KEEP_DUMP:
         shutil.rmtree(DUMP_DIR, ignore_errors=True)
         print(f"已删除内存快照（含密钥与全部内存内容）")
-    REPORT.write_text(json.dumps({
+    _write_private(REPORT, json.dumps({
         "dbs": len(dbs), "found": len(finder.found),
         "plain_count": finder.plain_count, "masked_count": finder.masked_count,
         "cipher_name": report["cipher_name"], "saltless_runs": report["saltless_runs"],
         "recovered_masks": sorted(report["recovered_masks"]),
         "windows_mask": WIN_MASK.hex(),
         "hits": {rel: {"mode": h["mode"], "source": h["source"], "where": h["where"],
-                       "key_prefix": h["key"][:8], "context": h["context"]}
+                       "key_prefix": h["key"][:8], "context": _redact_context(h["context"])}
                  for rel, h in sorted(finder.found.items())},
     }, indent=2, ensure_ascii=False))
     print(f"报告(不含完整密钥) → {REPORT}")

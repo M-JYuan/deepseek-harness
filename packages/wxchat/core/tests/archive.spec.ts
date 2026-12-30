@@ -92,6 +92,22 @@ describe('selected plain archives', () => {
     expect(digest.conversations[0]).toMatchObject({ name: '项目组', messageCount: 1, lastPreview: record.text })
   }) })
 
+  it('drops deleted threads from the full-text index', () => { usingArchive((db) => {
+    db.ingest({ ...batch, jsonl: JSON.stringify({ ...record, convId: 'gone', convName: '已删除群', text: '独特关键词甲' }) })
+    db.ingest(batch)
+    expect(db.messages({ query: '独特关键词甲' })).toHaveLength(1)
+    const victim = db.conversations({ query: '已删除群' })[0]!
+    db.deleteThreads({ source: 'wechat', accountId: '甲', convUids: [victim.uid] })
+    expect(db.messages({ query: '独特关键词甲' })).toHaveLength(0)
+    expect(db.messages({ query: '合同编号' })).toHaveLength(1)
+  }) })
+
+  it('creates the delete trigger and stamps schema version 3', () => { usingArchive((db) => {
+    const raw = (db as unknown as { db: { prepare(sql: string): { get(): object; all(): { name: string }[] } } }).db
+    expect(raw.prepare('PRAGMA user_version').get()).toEqual({ user_version: 3 })
+    expect(raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all().map(row => row.name)).toContain('index_deleted')
+  }) })
+
   it('persists privately and never opens a future schema', () => {
     const dir = mkdtempSync(join(tmpdir(), 'wxchat-spec-'))
     const file = join(dir, 'hub.sqlite')

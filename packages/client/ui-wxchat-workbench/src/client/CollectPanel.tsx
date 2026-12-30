@@ -92,6 +92,7 @@ function wechatLabel(collector: CollectorStatus, t: TranslateNS<'wxchat.workbenc
 /** One-line summary shown in the banner after a run finishes. */
 function finishedTitle(progress: CollectProgress, t: TranslateNS<'wxchat.workbench'>): string {
   if (progress.status === 'cancelled') return t('collect.cancelled')
+  if (progress.log[0]?.key === 'collect.phaseLaunch') return t('collect.keysDone')
   if (progress.phase === 'list' || progress.log[0]?.key === 'collect.phaseList') return t('collect.listDone')
   if (progress.exportDir !== null) return t('collect.exportDone', { dir: progress.exportDir })
   return t('collect.done', { conversations: progress.done, messages: progress.messages, added: progress.added, updated: progress.updated, skipped: progress.skipped })
@@ -136,16 +137,15 @@ function useElapsedSeconds(running: boolean): number {
   return seconds
 }
 
-function formatElapsed(seconds: number, zh: boolean): string {
+function formatElapsed(seconds: number, t: TranslateNS<'wxchat.workbench'>): string {
   const m = Math.floor(seconds / 60)
   const s = seconds % 60
-  if (m === 0) return zh ? `已用时 ${s} 秒` : `${s}s elapsed`
-  return zh ? `已用时 ${m} 分 ${s} 秒` : `${m}m ${s}s elapsed`
+  return m === 0 ? t('collect.elapsedSeconds', { s }) : t('collect.elapsedMinutes', { m, s })
 }
 
 /** Render environment facts, key acquisition, thread selection and collection progress. */
 export function CollectPanel(props: CollectPanelProps): ReactNode {
-  const { t, collector, progress } = props
+  const { collector, progress } = props
   const { localConversations, localQuery } = props
   const visible = useMemo(() => localConversations.filter(conv => matches(conv, localQuery)), [localConversations, localQuery])
   const selected = new Set(props.localSelected)
@@ -158,9 +158,10 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
   const percent = (progress.phase === 'scan' || progress.phase === 'decrypt') && progress.scanPercent !== null ? progress.scanPercent : percentOf(progress)
   const running = progress.status === 'running'
   const elapsed = useElapsedSeconds(running)
+  const { t } = props
 
   const errorText = (code: string | undefined): string => {
-    const { key, vars } = collectErrorKey(code, progress.error ?? t('error.unknown'))
+    const { key, vars } = collectErrorKey(code, progress.detail || t('error.unknown'))
     return t(key, vars)
   }
   const {
@@ -208,7 +209,7 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
           <section className={clsx(css.card, css.collectProgressCard)} aria-live="polite">
             <div className={css.cardTitle}>
               <span>{progressTitle(progress, errorText, t)}</span>
-              <span className={css.paneHint}>{running ? formatElapsed(elapsed, t('collect.statusTitle') === '本机环境') : `${percent}%`}</span>
+              <span className={css.paneHint}>{running ? formatElapsed(elapsed, t) : `${percent}%`}</span>
             </div>
             <div className={css.progressTrack}>
               <div className={css.progressFill} style={{ width: `${percent}%` }} />

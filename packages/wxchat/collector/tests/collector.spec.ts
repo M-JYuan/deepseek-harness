@@ -95,6 +95,34 @@ it('maps runtime exit codes to classified failures', async () => {
   } finally { await dispose() }
 })
 
+it('surfaces the runtime\'s own error message for classified failures', async () => {
+  const { owner, dispose } = await fixture({ FIXTURE_FAIL_EXIT: '5' })
+  try {
+    const frames: unknown[] = []
+    await expect((async () => { for await (const frame of owner.acquireKeys(signal())) frames.push(frame) })())
+      .rejects.toMatchObject({ code: 'wxchat-collector/unavailable', message: '微信正在运行，请先完全退出' })
+  } finally { await dispose() }
+})
+
+it('refuses a second list while a collection holds the runtime', async () => {
+  const { owner, dispose } = await fixture({ FIXTURE_COLLECT_DELAY_MS: '400' })
+  try {
+    const stream = owner.collectLocal({ accountId: 'wxid_fixture', conversations: [] }, signal())[Symbol.asyncIterator]()
+    expect(await stream.next()).toMatchObject({ value: { type: 'phase', phase: 'export' } })
+    await expect(owner.listLocal('wxid_fixture', 'wechat', signal())[Symbol.asyncIterator]().next())
+      .rejects.toMatchObject({ code: 'wxchat-collector/busy' })
+    while (!(await stream.next()).done) { /* drain */ }
+  } finally { await dispose() }
+})
+
+it('limits deleteThreads to 500 threads per call', async () => {
+  const { owner, dispose } = await fixture()
+  try {
+    await expect(owner.deleteThreads('wxid_fixture', 'wechat', Array.from({ length: 501 }, (_, i) => `c${String(i)}`)))
+      .rejects.toMatchObject({ code: 'gateway/bad-request' })
+  } finally { await dispose() }
+})
+
 it('streams key acquisition phases', async () => {
   const { owner, dispose } = await fixture()
   try {

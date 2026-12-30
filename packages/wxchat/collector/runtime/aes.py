@@ -26,7 +26,9 @@ def _load_libcrypto():
         lib.EVP_EncryptInit_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
         lib.EVP_EncryptUpdate.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int]
         lib.EVP_aes_128_ecb.restype = ctypes.c_void_p
+        lib.EVP_aes_256_ecb.restype = ctypes.c_void_p
         lib.EVP_aes_128_cbc.restype = ctypes.c_void_p
+        lib.EVP_aes_256_cbc.restype = ctypes.c_void_p
         lib.EVP_aes_256_cbc.restype = ctypes.c_void_p
         _lib = lib
         return lib
@@ -44,7 +46,8 @@ def decrypt_cbc(key: bytes, iv: bytes, data: bytes) -> bytes:
     if not ctx:
         raise RuntimeError("EVP_CIPHER_CTX_new 失败")
     try:
-        if lib.EVP_DecryptInit_ex(ctx, lib.EVP_aes_256_cbc(), None, key, iv) != 1:
+        cipher = lib.EVP_aes_256_cbc() if len(key) == 32 else lib.EVP_aes_128_cbc()
+        if lib.EVP_DecryptInit_ex(ctx, cipher, None, key, iv) != 1:
             raise RuntimeError("EVP_DecryptInit_ex 失败")
         lib.EVP_CIPHER_CTX_set_padding(ctx, 0)   # 数据库页是定长的，无填充；否则 Update 会扣留最后一个块
         out = ctypes.create_string_buffer(len(data) + 16)
@@ -70,7 +73,8 @@ def _crypt_ecb(key: bytes, blk: bytes, encrypt: bool) -> bytes:
     try:
         init = lib.EVP_EncryptInit_ex if encrypt else lib.EVP_DecryptInit_ex
         update = lib.EVP_EncryptUpdate if encrypt else lib.EVP_DecryptUpdate
-        if init(ctx, lib.EVP_aes_128_ecb(), None, key, None) != 1:
+        cipher = lib.EVP_aes_256_ecb() if len(key) == 32 else lib.EVP_aes_128_ecb()
+        if init(ctx, cipher, None, key, None) != 1:
             raise RuntimeError("EVP_*Init_ex(ecb) 失败")
         lib.EVP_CIPHER_CTX_set_padding(ctx, 0)
         out = ctypes.create_string_buffer(len(blk) + 16)
@@ -98,11 +102,18 @@ def encrypt_cbc(key: bytes, iv: bytes, data: bytes) -> bytes:
         e = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
         return e.update(data) + e.finalize()
     lib = _load_libcrypto()
-    lib.EVP_CIPHER_CTX_set_padding(lib.EVP_CIPHER_CTX_new(), 0)  # 触发一次加载，确保 argtypes 已设
-    out = b""
-    prev = iv
-    for i in range(0, len(data), 16):
-        blk = bytes(a ^ b for a, b in zip(data[i:i + 16], prev))
-        prev = _crypt_ecb(key, blk, True)
-        out += prev
-    return out
+    ctx = lib.EVP_CIPHER_CTX_new()
+    if not ctx:
+        raise RuntimeError("EVP_CIPHER_CTX_new 失败")
+    try:
+        cipher = lib.EVP_aes_256_cbc() if len(key) == 32 else lib.EVP_aes_128_cbc()
+        if lib.EVP_EncryptInit_ex(ctx, cipher, None, key, iv) != 1:
+            raise RuntimeError("EVP_EncryptInit_ex 失败")
+        lib.EVP_CIPHER_CTX_set_padding(ctx, 0)
+        out = ctypes.create_string_buffer(len(data) + 16)
+        n = ctypes.c_int(0)
+        if lib.EVP_EncryptUpdate(ctx, out, ctypes.byref(n), data, len(data)) != 1:
+            raise RuntimeError("EVP_EncryptUpdate 失败")
+        return out.raw[:n.value]
+    finally:
+        lib.EVP_CIPHER_CTX_free(ctx)

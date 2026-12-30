@@ -24,7 +24,11 @@
     },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./media": {
+      "types": "./lib/types/media.d.ts",
+      "default": "./lib/types/media.js"
+    }
   },
   "files": [
     "locale/*.json",

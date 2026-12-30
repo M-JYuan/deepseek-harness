@@ -73,8 +73,10 @@ def ensure_plain(acc, data_dir, master):
                 PROGRESS({"stage": "decrypt", "db": _db.name, "percent": round((done_bytes[0] + _len * pages_done / n_all) / total_bytes * 100, 1),
                           "done": len(done_list), "total": len(todo)})
         wd.DECRYPT_PROGRESS = on_page
-        plain = wd.decrypt_db(raw, master)
-        wd.DECRYPT_PROGRESS = None
+        try:
+            plain = wd.decrypt_db(raw, master)
+        finally:
+            wd.DECRYPT_PROGRESS = None
         done_bytes[0] += len(raw)
         done_list.append(db.name)
         wd.write_private(dst / db.name, plain)
@@ -223,7 +225,11 @@ def export_conversation(plain, me, conv, out_path):
             msg_id = str(server_id) if server_id else str(mid)
             voice_text = ""
             if ct in we.VOICE_TYPES and server_id is not None:
-                voice_text = voice_map.get(int(server_id), "") or voice_map.get(server_id, "")
+                try:
+                    sid_int = int(server_id)
+                except (TypeError, ValueError):
+                    sid_int = None
+                voice_text = (voice_map.get(sid_int, "") if sid_int is not None else "") or voice_map.get(server_id, "")
             with contextlib.redirect_stdout(io.StringIO()):
                 text = we.render_body(ct, content, users, None, "", None, voice_text, sid, as_html=False) or ""
             text = _label(text, 65536)

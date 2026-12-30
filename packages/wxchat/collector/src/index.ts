@@ -5,8 +5,9 @@
  * service never reads WeChat data itself.
  */
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rm, unlink } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { chmod, mkdir, readFile, realpath, rm, unlink } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-wxchat-core'
@@ -26,6 +27,13 @@ declare module '@deepseek-ai/cordis' {
     /** Owner endpoints of the local collector. */
     wxchatCollector: WxchatCollector
   }
+}
+
+/** Create a directory (and parents) readable only by the owner and return its path. */
+async function mkdirPrivate(path: string): Promise<string> {
+  await mkdir(path, { recursive: true, mode: 0o700 })
+  await chmod(path, 0o700).catch(() => undefined)
+  return path
 }
 
 /** Ingest counts of one shard. */
@@ -160,9 +168,13 @@ export default class WxchatCollector extends TypertRemoteService {
     await mkdir(outDir, { recursive: true, mode: 0o700 })
     const channel = new Channel<CollectorEvent>()
     const totals = { conversations: 0, skipped: 0, messages: 0 }
-    void this.runtime.collect(request.accountId, source, request.conversations, outDir, signal, async (event) => {
+    const inside = (file: string): boolean => { const rel = relative(outDir, file); return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) }
+    const producer = this.runtime.collect(request.accountId, source, request.conversations, outDir, signal, async (event) => {
       if (event.type === 'conversation' && 'file' in event) {
         const { file, sourceRows: _sourceRows, media, ...frame } = event
+        if (!inside(file) || (media !== undefined && !inside(media))) {
+          throw /* plain-error: runtime emitted a path outside outDir */ new Error('runtime shard path escapes outDir')
+        }
         const counts = await ingestShard(archive.ingest.bind(archive), source, request.accountId, file)
         if (request.withMedia && media) counts.attached = await attachMedia(archive, file, media)
         await unlink(file).catch(() => undefined)
@@ -181,13 +193,17 @@ export default class WxchatCollector extends TypertRemoteService {
       } else {
         channel.push(event)
       }
-    }, request.withMedia === true).then(() => { channel.close() }, (error: unknown) => { channel.close(error) })
+      return Promise.resolve()
+    }, request.withMedia === true)
+    const settled = producer.then(() => { channel.close() }, (error: unknown) => { channel.close(error) })
     try {
       for (let frame = await channel.next(); !frame.done; frame = await channel.next()) {
         signal.throwIfAborted()
         yield frame.value
       }
     } finally {
+      // Let the runtime stop and the last ingest finish before removing its shards.
+      await settled.catch(() => undefined)
       await rm(outDir, { recursive: true, force: true }).catch(() => undefined)
     }
   }
@@ -235,18 +251,22 @@ export default class WxchatCollector extends TypertRemoteService {
 
   private exportRootPath(): string {
     const raw = this.runtime.config.exportRoot
-    return raw.startsWith('~') ? join(process.env.HOME ?? '', raw.slice(1)) : resolve(raw)
+    if (raw === '~') return homedir()
+    if (raw.startsWith('~/')) return join(homedir(), raw.slice(2))
+    if (!isAbsolute(raw)) throw new RemoteError('wxchat-collector/failed', 'exportRoot must be an absolute path or start with ~/', {})
+    return resolve(raw)
   }
 
   /** Resolve and create an export directory, refusing paths that escape the configured root. */
   private async resolveExportDir(requested: string): Promise<string> {
-    const root = this.exportRootPath()
-    const target = requested === '' ? root : resolve(requested)
-    const rel = relative(root, target)
-    if (rel.startsWith('..') || isAbsolute(rel)) {
+    const root = await mkdirPrivate(this.exportRootPath())
+    const target = requested === '' ? root : resolve(root, requested)
+    await mkdirPrivate(target)
+    const [realRoot, realTarget] = await Promise.all([realpath(root), realpath(target)])
+    const rel = relative(realRoot, realTarget)
+    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
       throw new RemoteError('gateway/bad-request', 'Choose a directory inside the export root.', {})
     }
-    await mkdir(target, { recursive: true })
     return target
   }
 
@@ -262,6 +282,7 @@ export default class WxchatCollector extends TypertRemoteService {
     const archive = this.archive()
     return Promise.resolve().then(() => {
       if (!accountId || accountId.length > 100) throw new RemoteError('gateway/bad-request', 'Invalid account.', {})
+      if (conversations.length > 500) throw new RemoteError('gateway/bad-request', 'Remove at most 500 threads per call.', {})
       const picked: CollectorSource = source === 'wecom' ? 'wecom' : 'wechat'
       const convUids = conversations.map(convId => createHash('sha256').update(JSON.stringify([picked, accountId, convId])).digest('base64url'))
       return archive.deleteThreads({ source: picked, accountId, convUids })
@@ -290,6 +311,8 @@ async function attachMedia(archive: Context['wxchatHub']['archive'], shard: stri
     if (!row) continue
     for (const entry of files.slice(0, 4)) {
       let bytes: Uint8Array
+      const rel = relative(dirname(shard), entry.file)
+      if (rel.startsWith('..') || isAbsolute(rel)) continue
       try { bytes = await readFile(entry.file) } catch { continue }
       const mime = detectMedia(bytes)
       if (!mime) continue
@@ -312,6 +335,8 @@ async function ingestShard(
   const lines = (await readFile(file, 'utf8')).split('\n').filter(line => line.trim())
   const total: ShardCounts = { added: 0, updated: 0, unchanged: 0, rejected: 0, attached: 0 }
   for (const batch of splitBatches(lines)) {
+    // Yield between transactions so a large shard does not stall every other Host request.
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
     const result = ingest({ source, accountId, jsonl: batch.join('\n') })
     total.added += result.added
     total.updated += result.updated

@@ -55,8 +55,9 @@ def find_keys():
             salt_hex, key_hex = h[64:96], h[:64]
             if salt_hex in by_salt and salt_hex not in found:
                 found[salt_hex] = [key_hex, by_salt[salt_hex]]
-    KEYS_JSON.write_text(json.dumps(found, indent=2))
-    os.chmod(KEYS_JSON, 0o600)
+    fd = os.open(KEYS_JSON, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(found, indent=2))
     return found
 
 def decrypt_page(pg, key, page_no):
@@ -113,13 +114,14 @@ def build_mirror(keys):
         for entry in root.iterdir():
             if entry.name == "all_users":
                 hardlink_tree(entry, mirror_xwf / "all_users")
-    keyed = {k[1] for k in keys.values()}
     todo = []
     for acc in account_dirs:
         for src in (acc / "db_storage").rglob("*.db"):
             if src.stat().st_size < PAGE:
                 continue
-            if src.read_bytes()[:16] != HEADER and src.relative_to(acc / "db_storage").as_posix() in keyed:
+            with open(src, "rb") as fh:
+                head = fh.read(16)
+            if head != HEADER and head.hex() in keys:   # 与解密判定一致：按 salt 匹配
                 todo.append(src)
     total_bytes = sum(src.stat().st_size for src in todo) or 1
     done_count = [0]
@@ -141,7 +143,8 @@ def build_mirror(keys):
             if name.endswith("-wal") or name.endswith("-shm"):
                 continue  # 已回放到 db；shm 是共享内存索引
             if name.endswith(".db") and src.stat().st_size >= PAGE:
-                head = src.read_bytes()[:16]
+                with open(src, "rb") as fh:
+                    head = fh.read(16)
                 if head == HEADER:
                     if not dst.exists():
                         os.link(src, dst)   # 本来就是明文
@@ -158,7 +161,7 @@ def build_mirror(keys):
                     def on_page(pages_done, pages_total, _rel=str(rel).replace("db_storage/", "", 1), _db=db_len):
                         if DECRYPT_PROGRESS:
                             DECRYPT_PROGRESS({"stage": "decrypt", "db": _rel,
-                                              "percent": round((done_bytes[0] + _db * pages_done / pages_total) / total_bytes * 100, 1),
+                                              "percent": min(100.0, round((done_bytes[0] + _db * pages_done / pages_total) / total_bytes * 100, 1)),
                                               "done": done_count[0], "total": len(todo)})
                     db = decrypt_db(raw, key, on_page)
                     done_bytes[0] += db_len

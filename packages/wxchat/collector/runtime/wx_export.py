@@ -41,10 +41,13 @@ HUB_PLACEHOLDER = {"image": "[图片]", "voice": "[语音]", "emoji": "[表情]"
 EXIT_ENV, EXIT_RUNNING, EXIT_NO_KEYS, EXIT_WXKIT = 2, 3, 4, 5
 
 
+STDOUT = sys.stdout   # 启动时绑定真实 stdout；之后 redirect_stdout(sys.stderr) 只影响 print，不影响事件帧
+
+
 def emit(obj):
-    """一行 JSON 到 stdout（事件流）。"""
-    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    """一行 JSON 到 stdout（事件流）。写入启动时绑定的真实 stdout。"""
+    STDOUT.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    STDOUT.flush()
 
 
 def log(msg):
@@ -427,9 +430,9 @@ def wecom_export(args):
         emit({"type": "phase", "phase": "export", "total": len(convs)})
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    with contextlib.redirect_stdout(sys.stderr):
-        import wxwork_export as we
-    r = we.export_account(plain, args.account, out, None, only=only)
+    import wxwork_export as we
+    with contextlib.redirect_stdout(sys.stderr):   # export_account 的进度 print 全部走 stderr，stdout 只留事件帧
+        r = we.export_account(plain, args.account, out, None, only=only)
     n = r["conversations"] if r else 0
     if args.progress:
         for c in convs:

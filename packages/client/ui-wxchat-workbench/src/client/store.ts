@@ -940,7 +940,6 @@ export class WorkbenchController {
     return { ok: true, id: result.value }
   }
 
-  /** Abort pending imports, revoke all Blob URLs, and mark the controller disposed. */
   /** Load collector environment facts: runtime, WeChat state, key coverage and wxkit. */
   async loadCollectorStatus(): Promise<void> {
     const req = ++this.collectorReq
@@ -1006,8 +1005,12 @@ export class WorkbenchController {
         this.patch({ localStatus: 'ready', localConversations: conversations ?? [],
           localSelected: (conversations ?? []).filter(conv => selected.has(conv.user)).map(conv => conv.user) })
       },
+      quiet: true,
       onError: (code, message) => {
         this.patch({ localStatus: 'error', localError: code ?? message })
+      },
+      onCancel: () => {
+        this.patch({ localStatus: 'idle' })
       },
     })
   }
@@ -1091,6 +1094,7 @@ export class WorkbenchController {
     readonly initial?: Partial<CollectProgress>
     readonly onFrame?: (frame: RemoteDecoded<CollectorEvent>) => void
     readonly onError?: (code: string | undefined, message: string) => void
+    readonly onCancel?: () => void
     readonly onDone?: () => void
     readonly req?: number
     readonly quiet?: boolean
@@ -1114,9 +1118,14 @@ export class WorkbenchController {
       if (!this.disposed && this.collectAbort === controller) {
         const code = (error as { code?: string }).code
         const message = error instanceof Error ? error.message : String(error)
-        this.patch({ collectProgress: { ...this.state.collectProgress, status: controller.signal.aborted ? 'cancelled' : 'error', phase: null,
-          error: code ?? message } })
-        hooks?.onError?.(code, message)
+        const stale = hooks?.req !== undefined && hooks.req !== this.localReq
+        const cancelled = controller.signal.aborted
+        this.patch({ collectProgress: { ...this.state.collectProgress, status: cancelled ? 'cancelled' : 'error', phase: null,
+          error: code ?? message, detail: message } })
+        if (!stale) {
+          if (cancelled) hooks?.onCancel?.()
+          else hooks?.onError?.(code, message)
+        }
       }
     } finally {
       if (this.collectAbort === controller) this.collectAbort = null
@@ -1178,11 +1187,12 @@ export class WorkbenchController {
    */
   async deleteThreads(
     accountId: string, users: readonly string[], source: Source = this.state.collectSource,
-  ): Promise<number | undefined> {
+  ): Promise<{ removed: number } | { error: string }> {
     const result = await settle(() => this.collector.deleteThreads(accountId, source, users))
-    if (result === undefined || !result.ok) return undefined
+    if (result === undefined) return { error: 'unavailable' }
+    if (!result.ok) return { error: result.error.message }
     await this.refreshAll()
-    return result.value.removed
+    return { removed: result.value.removed }
   }
 
   /** Abort the active key acquisition or collection. */

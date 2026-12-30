@@ -3,6 +3,7 @@
  * line protocol and exit codes into typed values and Remote failures. One child at a time.
  */
 import { mkdir } from 'node:fs/promises'
+import { delimiter } from 'node:path'
 import { createInterface } from 'node:readline'
 import { SubprocessExecutableNotFoundError, type SubprocessHandle, type SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
@@ -132,7 +133,7 @@ export class PythonRuntime {
       PYTHONUNBUFFERED: '1',
       PYTHONDONTWRITEBYTECODE: '1',
       WX_EXPORT_HOME: this.config.workDir,
-      ...(this.config.keyFiles.length === 0 ? {} : { WX_EXPORT_KEY_FILES: this.config.keyFiles.join(':') }),
+      ...(this.config.keyFiles.length === 0 ? {} : { WX_EXPORT_KEY_FILES: this.config.keyFiles.join(delimiter) }),
       ...(this.config.mirrorDir === undefined ? {} : { WX_EXPORT_MIRROR: this.config.mirrorDir }),
       ...(this.config.wxkitBin === undefined ? {} : { WXKIT_BIN: this.config.wxkitBin }),
     }
@@ -148,7 +149,11 @@ export class PythonRuntime {
    */
   async run(args: readonly string[], signal: AbortSignal, timeoutMs: number, onEvent: (frame: Frame) => Promise<void>): Promise<RunResult> {
     const deadline = AbortSignal.timeout(timeoutMs)
-    const combined = AbortSignal.any([signal, deadline])
+    const owned = new AbortController()
+    const combined = AbortSignal.any([signal, deadline, owned.signal])
+    const callbackFailure = /* plain-error: an abort reason, never surfaced as a coded failure */ new Error('runtime callback failed')
+    const abortRuntime = (): void => { owned.abort(callbackFailure) }
+    signal.throwIfAborted()
     await mkdir(this.config.workDir, { recursive: true, mode: 0o700 })
     let handle: SubprocessHandle
     try {
@@ -179,13 +184,14 @@ export class PythonRuntime {
         if (!line.trim()) return
         try {
           const frame = JSON.parse(line) as Frame
-          if (frame.type === 'done' || frame.type === 'status' || frame.type === 'conversations') final = frame
-          else if (frame.type !== 'error' && frame.type !== 'progress') events.push(frame)
+          if (frame.type === 'done' || frame.type === 'status' || frame.type === 'conversations' || frame.type === 'error') final = frame
+          else if (frame.type !== 'progress') events.push(frame)
           if (frame.type !== 'error' && frame.type !== 'conversations') await onEvent(frame)   // error 以 RemoteError 抛出；conversations 作为返回值
         } catch (error) {
           stderr.push(`${line}\n`)
           const normalized = error instanceof Error ? error : /* plain-error: wrapped in a RemoteError below */ new Error(String(error))
           failures.push(normalized)
+          abortRuntime()
         }
       })
     })
@@ -196,6 +202,9 @@ export class PythonRuntime {
       throw new RemoteError('wxchat-collector/unavailable', error instanceof Error ? error.message : String(error), {})
     }
     await queue
+    if (deadline.aborted && !signal.aborted) {
+      throw new RemoteError('wxchat-collector/failed', `The runtime exceeded ${String(timeoutMs)} ms and was stopped.`, {})
+    }
     const failure = failures.at(0)
     if (failure) throw new RemoteError('wxchat-collector/failed', failure.message, {}, { cause: failure })
     if (combined.aborted) combined.throwIfAborted()
@@ -237,10 +246,12 @@ export class PythonRuntime {
   async list(
     accountId: string, source: CollectorSource, signal: AbortSignal, onEvent: (event: RuntimeEvent) => Promise<void>,
   ): Promise<LocalConversation[]> {
-    const timeoutMs = Math.max(this.config.statusTimeoutMs, 1_800_000)
-    const { final } = await this.run(['list', '--account', accountId, '--source', source, '--progress'], signal, timeoutMs, decoded(onEvent))
-    if (final.type !== 'conversations') throw new RemoteError('wxchat-collector/failed', 'Unexpected runtime answer.', {})
-    return parseConversations(final)
+    return this.exclusive(signal, async (ownedSignal) => {
+      const { final } = await this.run(['list', '--account', accountId, '--source', source, '--progress'], ownedSignal,
+        this.config.collectTimeoutMs, decoded(onEvent))
+      if (final.type !== 'conversations') throw new RemoteError('wxchat-collector/failed', 'Unexpected runtime answer.', {})
+      return parseConversations(final)
+    })
   }
 
   /**

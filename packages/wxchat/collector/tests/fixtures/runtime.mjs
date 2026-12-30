@@ -25,7 +25,7 @@ switch (args[0]) {
   case 'keys': {
     const exit = Number(process.env.FIXTURE_FAIL_EXIT ?? 0)
     if (exit !== 0) {
-      emit({ type: 'error', code: exit, message: 'fixture failure' })
+      emit({ type: 'error', code: exit, message: '微信正在运行，请先完全退出' })
       process.exit(exit)
     }
     emit({ type: 'phase', phase: 'launch' })
