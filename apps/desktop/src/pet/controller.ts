@@ -1,10 +1,13 @@
-/** Desktop companion lifecycle, native input, shell actions and private status projection. */
+/** Desktop companion lifecycle, native input, 60fps smooth motion, shell actions and private status projection. */
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, screen } from 'electron'
 import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import type { DesktopPetStatusSnapshot } from '@deepseek-ai/dsh-desktop-host/types'
 import type { DesktopLocale } from '../locale.ts'
-import { PET_IPC, type PetAction, type PetConfig, type PetCursor, type PetLayout, type PetRendererState, type PetRequest, type PetSurface } from '../pet-ipc.ts'
+import {
+  PET_IPC, type PetAction, type PetConfig, type PetCursor, type PetFormat, type PetLayout,
+  type PetRendererState, type PetRequest, type PetSurface,
+} from '../pet-ipc.ts'
 import { petStatusKeys } from '../pet-locale.ts'
 import { createPetStatusChannel } from './channel.ts'
 import { petRequest, PetPreferences } from './config.ts'
@@ -33,19 +36,25 @@ export class DesktopPetController {
   private window: BrowserWindow | undefined
   private files: PetFile[] = []
   private asset = ''
+  private assetFormat: PetFormat = 'builtin-3d'
   private loadVersion = 0
   private available = false
   private active = false
   private disposed = false
   private error: PetRendererState['error'] = null
-  private frame: ReturnType<typeof setInterval> | undefined
+  private frame: ReturnType<typeof setTimeout> | undefined
   private saveTimer: ReturnType<typeof setTimeout> | undefined
   private center: [number, number] = [0, 0]
+  private pos: [number, number] = [0, 0]
+  private vel: [number, number] = [0, 0]
+  private lastTickAt = 0
+  private chasing = false
+  private bounds = { ...PET_WINDOW }
   private layout: PetLayout = { x: 172, y: 235, below: false }
-  private capture = false
   private surface: PetSurface = 'pet'
-  private bounds = PET_WINDOW
+  private capture = false
   private dragging = false
+  private dragOffset: [number, number] | undefined
   private dragTarget: [number, number] | undefined
   private menuOpen = false
   private lastCursor: PetCursor | undefined
@@ -129,9 +138,21 @@ export class DesktopPetController {
         this.channel.requestRefresh()
         this.publish(true)
         this.flushAction()
-        if (!this.wayland) this.frame = setInterval(() => { this.tick() }, 60)
+        if (!this.wayland) this.scheduleTick()
       }).catch(() => { if (this.window === w) this.failed() })
     } catch { this.failed() }
+  }
+
+  private scheduleTick(): void {
+    clearTimeout(this.frame)
+    this.frame = undefined
+    if (this.disposed || !this.window || this.wayland || !this.ready) return
+    const fast = this.dragging || this.config.wanderMode !== 'off'
+      || Math.abs(this.vel[0]) > 4 || Math.abs(this.vel[1]) > 4
+    this.frame = setTimeout(() => {
+      this.tick()
+      this.scheduleTick()
+    }, fast ? 16 : 36)
   }
 
   private failed(): void {
@@ -145,10 +166,13 @@ export class DesktopPetController {
     ++this.loadVersion
     const w = this.window
     this.window = undefined
-    clearInterval(this.frame)
-    this.ready = this.rendererReady = this.dragging = this.capture = this.menuOpen = false
+    clearTimeout(this.frame)
+    this.frame = undefined
+    this.ready = this.rendererReady = this.dragging = this.capture = this.menuOpen = this.chasing = false
     this.surface = 'pet'
-    this.lastCursor = this.pendingAction = this.destination = this.dragTarget = undefined
+    this.vel = [0, 0]
+    this.lastTickAt = 0
+    this.lastCursor = this.pendingAction = this.destination = this.dragOffset = this.dragTarget = undefined
     this.asset = ''
     for (const notice of this.notices.values()) notice.close()
     this.notices.clear()
@@ -177,9 +201,21 @@ export class DesktopPetController {
       case 'menu': this.contextMenu(); break
       case 'hide': this.configure({ enabled: false }); break
       case 'affection': this.configure({ affection: Math.min(9999, this.config.affection + 1) }); break
+      case 'dragStart': {
+        if (this.wayland) break
+        const cursor = screen.getCursorScreenPoint()
+        this.dragging = true
+        this.dragOffset = [this.center[0] - cursor.x, this.center[1] - cursor.y]
+        this.dragTarget = undefined
+        this.vel = [0, 0]
+        this.input()
+        this.scheduleTick()
+        break
+      }
       case 'drag': {
         if (this.wayland) break
         this.dragging = true
+        this.dragOffset = undefined
         this.input()
         const [x, y] = this.dragTarget ?? this.center
         this.dragTarget = [x + request.dx, y + request.dy]
@@ -189,14 +225,17 @@ export class DesktopPetController {
       case 'savePosition': {
         if (this.wayland) break
         this.dragging = false
+        this.dragOffset = undefined
         this.dragTarget = undefined
+        this.vel = [0, 0]
         this.input()
-        this.nextWalk = Date.now() + 3000
+        this.nextWalk = Date.now() + 2600
         this.configure({ position: this.center })
+        this.pushCursor(0, 0, 0, 0)
         break
       }
       case 'resetPosition':
-        if (!this.wayland) { this.place(null); this.configure({ position: null }) }
+        if (!this.wayland) { this.vel = [0, 0]; this.place(null); this.configure({ position: null }) }
         break
       case 'choose': {
         const w = this.window
@@ -243,6 +282,7 @@ export class DesktopPetController {
       if (version !== this.loadVersion) return
       this.config.pet = entry.id
       this.asset = next
+      this.assetFormat = entry.format
       this.error = failed ? 'load' : null
       if (save) this.persist()
       this.publish(true)
@@ -260,7 +300,17 @@ export class DesktopPetController {
       if (this.wayland) this.resizeWayland()
       else this.place(this.center)
     }
-    if (change.wanderMode !== undefined) this.destination = undefined
+    if (change.wanderMode !== undefined) {
+      this.destination = undefined
+      this.chasing = false
+      if (change.wanderMode === 'off') {
+        this.vel = [0, 0]
+        this.pushCursor(0, 0, 0, 0)
+      } else {
+        this.nextWalk = 0
+        this.scheduleTick()
+      }
+    }
     if (change.enabled !== undefined || change.clickThrough !== undefined) {
       this.sync(this.available)
       this.input()
@@ -281,7 +331,7 @@ export class DesktopPetController {
   private state(includeAsset: boolean): PetRendererState {
     const { enabled: _enabled, petsDir, position: _position, affection, ...options } = this.config
     return { options, affection, customDirectory: petsDir !== null, catalog: this.files.map(({ directory: _dir, ...entry }) => entry),
-      ...(includeAsset ? { asset: this.asset } : {}), layout: this.layout, mainActive: this.active,
+      ...(includeAsset ? { asset: this.asset } : {}), assetFormat: this.assetFormat, layout: this.layout, mainActive: this.active,
       items: this.snapshot.items, scheduledCount: this.snapshot.scheduledCount, seen: [...this.seen.keys()],
       locale: this.shell.locale().id, wayland: this.wayland, error: this.error }
   }
@@ -399,44 +449,135 @@ export class DesktopPetController {
     const display = point ? screen.getDisplayNearestPoint(point) : screen.getPrimaryDisplay()
     const next = placePet(position, display.workArea, this.config.size, this.dragging)
     this.center = next.center
+    this.pos = [next.center[0], next.center[1]]
     this.window.setPosition(next.left, next.top, false)
     const last = this.layout
     this.layout = next.layout
     if (last.x !== next.layout.x || last.y !== next.layout.y || last.below !== next.layout.below) this.publish()
   }
 
-  // Linux has no forward:true mouse move support. Sample only the local pointer, never record it.
-  private tick(): void {
+  private pushCursor(vx: number, vy: number, speed: number, motion: number, point?: { x: number; y: number }): void {
     const w = this.window
-    if (!w || this.wayland || !w.isVisible() || this.panel || this.menuOpen || this.dragging) return
-    if (this.config.clickThrough && !this.config.gaze && this.config.wanderMode === 'off') return
-    const now = Date.now()
-    const cursor = screen.getCursorScreenPoint()
-    let motion = 0
-    if (this.config.wanderMode !== 'off' && !this.capture && now > this.nextWalk && this.snapshot.items.every(item => item.state === 'idle' || item.state === 'done')) {
-      const [x, y] = this.center
-      if (this.config.wanderMode === 'follow') this.destination = [cursor.x, cursor.y]
-      else if (!this.destination) {
-        const area = screen.getDisplayNearestPoint({ x, y }).workArea
-        this.destination = [Math.round(area.x + Math.random() * area.width), Math.round(area.y + Math.random() * area.height)]
-      }
-      const dx = this.destination[0] - x
-      const dy = this.destination[1] - y
-      const distance = Math.hypot(dx, dy)
-      const follow = this.config.wanderMode === 'follow'
-      if (distance > (follow ? this.config.size * 0.65 + 14 : 12)) {
-        const step = follow ? 9 : 4
-        this.place([Math.round(x + step * dx / distance), Math.round(y + step * dy / distance)])
-        if (this.center[0] !== x || this.center[1] !== y) motion = Math.sign(dx) || 1
-      }
-      if (!motion && !follow) { this.nextWalk = now + 6000; this.destination = undefined }
-    }
+    if (!w || this.wayland || !this.ready || !this.rendererReady) return
+    const cursor = point ?? screen.getCursorScreenPoint()
     const bounds = w.getBounds()
     const x = cursor.x - bounds.x
     const y = cursor.y - bounds.y
-    if (x === this.lastCursor?.x && y === this.lastCursor.y && motion === this.lastCursor.motion) return
-    this.lastCursor = { x, y, motion }
+    const rvx = Math.round(vx)
+    const rvy = Math.round(vy)
+    const rspeed = Math.round(speed * 100) / 100
+    if (x === this.lastCursor?.x && y === this.lastCursor.y && motion === this.lastCursor.motion
+      && rvx === this.lastCursor.vx && rvy === this.lastCursor.vy && rspeed === this.lastCursor.speed
+      && this.dragging === Boolean(this.lastCursor.dragging)) return
+    this.lastCursor = { x, y, motion, vx: rvx, vy: rvy, speed: rspeed, dragging: this.dragging }
     w.webContents.send(PET_IPC.cursorUpdate, this.lastCursor)
+  }
+
+  // Smooth 60fps cursor-anchored dragging and eased walk/follow velocity on non-Wayland displays.
+  private tick(): void {
+    const w = this.window
+    if (!w || this.wayland || !w.isVisible() || this.panel || this.menuOpen) return
+    if (!this.dragging && this.config.clickThrough && !this.config.gaze && this.config.wanderMode === 'off') return
+    const now = Date.now()
+    const dt = this.lastTickAt > 0 ? Math.min(0.05, Math.max(0.008, (now - this.lastTickAt) / 1000)) : 0.016
+    this.lastTickAt = now
+    const cursor = screen.getCursorScreenPoint()
+
+    // Main-process cursor-anchored drag: zero DPI drift, real inertia velocity.
+    if (this.dragging && this.dragOffset) {
+      const [prevX, prevY] = this.pos
+      const nextX = cursor.x + this.dragOffset[0]
+      const nextY = cursor.y + this.dragOffset[1]
+      const instantVx = (nextX - prevX) / dt
+      const instantVy = (nextY - prevY) / dt
+      this.vel = [this.vel[0] * 0.5 + instantVx * 0.5, this.vel[1] * 0.5 + instantVy * 0.5]
+      this.place([Math.round(nextX), Math.round(nextY)])
+      const dragSpeed = Math.min(1, Math.hypot(this.vel[0], this.vel[1]) / 520)
+      const motion = Math.abs(this.vel[0]) > 25 ? Math.sign(this.vel[0]) : 0
+      this.pushCursor(this.vel[0], this.vel[1], dragSpeed, motion, cursor)
+      return
+    }
+    if (this.dragging) return
+
+    let desiredVx = 0
+    let desiredVy = 0
+    const follow = this.config.wanderMode === 'follow'
+    const maxSpeed = follow ? 260 : 95
+    const canMove = this.config.wanderMode !== 'off' && now > this.nextWalk
+      && this.snapshot.items.every(item => item.state === 'idle' || item.state === 'done')
+
+    if (canMove) {
+      const [x, y] = this.pos
+      if (follow) {
+        this.destination = [cursor.x, cursor.y]
+        const stopDist = this.config.size * 0.55 + 24
+        const startDist = stopDist + 24
+        const dx = this.destination[0] - x
+        const dy = this.destination[1] - y
+        const dist = Math.hypot(dx, dy)
+        if (!this.chasing && dist > startDist) this.chasing = true
+        else if (this.chasing && dist <= stopDist) this.chasing = false
+        if (this.chasing && dist > 1) {
+          // Smooth ramp: sprint when far, gentle jog as the fox arrives beside the pointer.
+          const ramp = Math.min(1, Math.max(0.28, (dist - stopDist) / 150))
+          desiredVx = (dx / dist) * maxSpeed * ramp
+          desiredVy = (dy / dist) * maxSpeed * ramp
+        }
+      } else {
+        if (!this.destination) {
+          const area = screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) }).workArea
+          const margin = Math.ceil(this.config.size / 2) + 28
+          this.destination = [
+            Math.round(area.x + margin + Math.random() * Math.max(10, area.width - margin * 2)),
+            Math.round(area.y + margin + Math.random() * Math.max(10, area.height - margin * 2)),
+          ]
+        }
+        const dx = this.destination[0] - x
+        const dy = this.destination[1] - y
+        const dist = Math.hypot(dx, dy)
+        if (dist > 14) {
+          const ramp = Math.min(1, Math.max(0.35, dist / 90))
+          desiredVx = (dx / dist) * maxSpeed * ramp
+          desiredVy = (dy / dist) * maxSpeed * ramp
+        } else {
+          this.nextWalk = now + 5200 + Math.random() * 3500
+          this.destination = undefined
+        }
+      }
+    } else {
+      this.chasing = false
+    }
+
+    // Smooth acceleration & braking so running transitions naturally into idle.
+    const smoothing = 1 - Math.exp(-10 * dt)
+    this.vel[0] += (desiredVx - this.vel[0]) * smoothing
+    this.vel[1] += (desiredVy - this.vel[1]) * smoothing
+    if (Math.hypot(this.vel[0], this.vel[1]) < 4 && desiredVx === 0 && desiredVy === 0) {
+      this.vel = [0, 0]
+    }
+
+    let speed = Math.min(1, Math.hypot(this.vel[0], this.vel[1]) / maxSpeed)
+    let motion = 0
+    if (speed > 0.04) {
+      const nextX = this.pos[0] + this.vel[0] * dt
+      const nextY = this.pos[1] + this.vel[1] * dt
+      const prevCenter = this.center
+      this.place([Math.round(nextX), Math.round(nextY)])
+      // Preserve sub-pixel progress unless clamped at screen edge.
+      if (this.center[0] === Math.round(nextX)) this.pos[0] = nextX
+      if (this.center[1] === Math.round(nextY)) this.pos[1] = nextY
+      const moved = this.center[0] !== prevCenter[0] || this.center[1] !== prevCenter[1]
+      if (!moved && Math.hypot(nextX - prevCenter[0], nextY - prevCenter[1]) >= 2) {
+        // Blocked by screen edge during wander: pick a fresh destination next time.
+        if (!follow) { this.destination = undefined; this.nextWalk = now + 2200 }
+        this.vel = [0, 0]
+        speed = 0
+      } else {
+        motion = Math.abs(this.vel[0]) > 14 ? Math.sign(this.vel[0]) : (this.lastCursor?.motion || 1)
+      }
+    }
+
+    this.pushCursor(this.vel[0], this.vel[1], speed, motion, cursor)
   }
 
   /** Destroy the auxiliary window, remove listeners and flush pending local preferences. */

@@ -1,17 +1,28 @@
-/** Bounded, local-only Codex atlas discovery. Decoding stays in Chromium's sandbox. */
+/** Bounded, local-only pet discovery supporting built-in 3D, external GLB 3D, and Codex 2D atlases. */
 import { open, opendir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { ATLAS_COLS, CELL_H, CELL_W, LOOK_ROWS, MIN_ROWS } from '../pet-engine.ts'
-import type { PetCatalogEntry } from '../pet-ipc.ts'
+import type { PetCatalogEntry, PetFormat } from '../pet-ipc.ts'
 
-const manifest = z.object({ id: z.string().trim().min(1).max(120), displayName: z.string().trim().min(1).max(64),
-  spritesheetPath: z.string().min(1).max(512).default('spritesheet.webp') })
-const maxBytes = 20 * 1024 * 1024
+const manifest = z.object({
+  id: z.string().trim().min(1).max(120),
+  displayName: z.string().trim().min(1).max(64),
+  spritesheetPath: z.string().min(1).max(512).default('spritesheet.webp'),
+  modelPath: z.string().min(1).max(512).optional(),
+})
+const maxAtlasBytes = 20 * 1024 * 1024
+const maxModelBytes = 25 * 1024 * 1024
 
 /** Local path stays in Main and is revalidated before the actual asset read. */
 export interface PetFile extends PetCatalogEntry { directory: string }
+
+function validateGlb(header: Buffer) {
+  if (header.length < 12) throw new Error('Truncated GLB model')
+  if (header.toString('ascii', 0, 4) !== 'glTF' || header.readUInt32LE(4) !== 2) throw new Error('Expected binary glTF 2.0 (.glb)')
+  return { mime: 'model/gltf-binary', gazeEnabled: true, format: 'model-3d' as PetFormat }
+}
 
 function atlas(header: Buffer) {
   if (header.length < 30) throw new Error('Truncated pet image')
@@ -44,7 +55,7 @@ function atlas(header: Buffer) {
   } else throw new Error('Expected WebP or PNG')
   const rows = height / CELL_H
   if (width !== CELL_W * ATLAS_COLS || !Number.isInteger(rows) || rows < MIN_ROWS || rows > 32) throw new Error('Invalid atlas size')
-  return { mime, gazeEnabled: rows >= LOOK_ROWS }
+  return { mime, gazeEnabled: rows >= LOOK_ROWS, format: 'atlas-2d' as PetFormat }
 }
 
 async function readInside(root: string, name: string, limit: number, headerOnly = false) {
@@ -69,11 +80,17 @@ async function readInside(root: string, name: string, limit: number, headerOnly 
   } finally { await file.close() }
 }
 
-async function readPet(directory: string, headerOnly: boolean) {
+async function readPet(directory: string, headerOnly: boolean, builtin: boolean) {
   const root = await realpath(directory)
   const meta = manifest.parse(JSON.parse((await readInside(root, 'pet.json', 64 * 1024)).toString('utf8')))
-  const data = await readInside(root, meta.spritesheetPath, maxBytes, headerOnly)
-  return { ...atlas(data), data, id: meta.id, displayName: meta.displayName }
+  if (meta.modelPath !== undefined) {
+    const data = await readInside(root, meta.modelPath, maxModelBytes, headerOnly)
+    return { ...validateGlb(data), data, id: meta.id, displayName: meta.displayName }
+  }
+  const data = await readInside(root, meta.spritesheetPath, maxAtlasBytes, headerOnly)
+  const checked = atlas(data)
+  const format: PetFormat = builtin && meta.id === 'pink-fox' ? 'builtin-3d' : checked.format
+  return { ...checked, format, data, id: meta.id, displayName: meta.displayName }
 }
 
 /**
@@ -93,8 +110,10 @@ export async function discoverPets(resources: string, custom: string | null): Pr
         if (!entry.isDirectory()) continue
         const directory = join(root, entry.name)
         try {
-          const { id, displayName, gazeEnabled } = await readPet(directory, true)
-          if (!catalog.has(id) && (builtin || id !== 'pink-fox')) catalog.set(id, { directory, id, displayName, gazeEnabled, builtin })
+          const { id, displayName, gazeEnabled, format } = await readPet(directory, true, builtin)
+          if (!catalog.has(id) && (builtin || id !== 'pink-fox')) {
+            catalog.set(id, { directory, id, displayName, gazeEnabled, format, builtin })
+          }
         } catch { /* A malformed optional pet must not obscure the remaining choices. */ }
       }
     } catch (error) {
@@ -106,10 +125,12 @@ export async function discoverPets(resources: string, custom: string | null): Pr
 
 /**
  * @param pet - Entry selected from Main's catalog, never a renderer-provided path.
- * @returns A validated inline atlas; no local path or remote URL enters the renderer.
+ * @returns A validated inline asset (WebP/PNG fallback or GLB binary); no local path or remote URL enters the renderer.
  */
 export async function loadPet(pet: PetFile): Promise<string> {
-  const image = await readPet(pet.directory, false)
-  if (image.id !== pet.id || image.gazeEnabled !== pet.gazeEnabled) throw new Error('Pet changed since discovery')
-  return `data:${image.mime};base64,${image.data.toString('base64')}`
+  const asset = await readPet(pet.directory, false, pet.builtin)
+  if (asset.id !== pet.id || asset.gazeEnabled !== pet.gazeEnabled || asset.format !== pet.format) {
+    throw new Error('Pet changed since discovery')
+  }
+  return `data:${asset.mime};base64,${asset.data.toString('base64')}`
 }

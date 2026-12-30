@@ -18,12 +18,35 @@ async function external(id: string, spritesheetPath = 'spritesheet.webp') {
   return join(dir, 'spritesheet.webp')
 }
 
-it('loads the packaged fox and optional user atlas without publishing a filesystem URL', async () => {
+async function externalGlb(id: string, modelPath = 'model.glb', bytes?: Buffer) {
+  const dir = join(root, id)
+  await mkdir(dir)
+  await writeFile(join(dir, 'pet.json'), JSON.stringify({ id, displayName: id, modelPath }))
+  const target = join(dir, 'model.glb')
+  if (bytes) await writeFile(target, bytes)
+  return target
+}
+
+function minimalGlb(): Buffer {
+  const buf = Buffer.alloc(16)
+  buf.write('glTF', 0, 'ascii')
+  buf.writeUInt32LE(2, 4)
+  buf.writeUInt32LE(16, 8)
+  return buf
+}
+
+it('loads the packaged 3D fox, optional 2D atlas and external 3D GLB without filesystem URLs', async () => {
   await copyFile(sheet, await external('momo'))
+  await externalGlb('fox3d', 'model.glb', minimalGlb())
   const entries = await discoverPets(builtin, root)
-  expect(entries.map(e => [e.id, e.gazeEnabled, e.builtin])).toEqual([['pink-fox', true, true], ['momo', true, false]])
+  expect(entries.map(e => [e.id, e.format, e.gazeEnabled, e.builtin])).toEqual([
+    ['pink-fox', 'builtin-3d', true, true],
+    ['fox3d', 'model-3d', true, false],
+    ['momo', 'atlas-2d', true, false],
+  ])
   expect(await loadPet(entries[0]!)).toMatch(/^data:image\/webp;base64,/u)
-  expect(await loadPet(entries[1]!)).toBe(await loadPet(entries[0]!))
+  expect(await loadPet(entries[1]!)).toMatch(/^data:model\/gltf-binary;base64,/u)
+  expect(await loadPet(entries[2]!)).toBe(await loadPet(entries[0]!))
 })
 
 it('rejects duplicate ids, traversal, malformed or oversized assets and out-of-tree links', async () => {
@@ -37,6 +60,7 @@ it('rejects duplicate ids, traversal, malformed or oversized assets and out-of-t
   const invalid = await readFile(sheet)
   invalid.writeUIntLE(300, 24, 3)
   await writeFile(await external('small'), invalid)
+  await externalGlb('badglb', 'model.glb', Buffer.from('not-a-glb-header!!'))
   if (process.platform !== 'win32') await symlink(sheet, await external('escape'))
   expect((await discoverPets(builtin, root)).map(file => file.id)).toEqual(['pink-fox'])
 })

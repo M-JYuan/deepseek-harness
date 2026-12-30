@@ -33,7 +33,8 @@ export function PetCanvas(props: CanvasProps) {
     let loaded = false
     let pixels: Uint8ClampedArray | undefined
     let tile = -1
-    let cursor: PetCursor = { x: -1, y: -1, motion: 0 }
+    let pointerPos = { x: -1, y: -1 }
+    let walkState = { motion: 0, vx: 0, vy: 0, speed: 0, dragging: false }
     let movedAt = -Infinity
     let last = -Infinity
     let lastStroke = -Infinity
@@ -65,7 +66,7 @@ export function PetCanvas(props: CanvasProps) {
     }
     function updateInput(now: number) {
       const next = latest.current
-      const { x, y } = cursor
+      const { x, y } = pointerPos
       const control = document.elementFromPoint(x, y)?.closest('[data-control]')
       const over = !next.panel && !control && !next.state.options.clickThrough && hit(x, y)
       const shouldCapture = !!pointer || !!control || over
@@ -73,21 +74,20 @@ export function PetCanvas(props: CanvasProps) {
         bridge.send({ kind: 'input', capture: shouldCapture })
         captured = shouldCapture
       }
-      if (over && !entered && !pointer && now - lastHover > 3200) {
+      if (over && !entered && !pointer && walkState.speed < 0.08 && now - lastHover > 3200) {
         animator.react('hover', now)
         lastHover = now
       }
       entered = over
       if (!over) { turns = stroked = direction = 0 }
     }
-    function move(next: PetCursor) {
-      const now = performance.now()
-      const dx = next.x - cursor.x
+    function handlePointer(x: number, y: number, now: number) {
+      const dx = x - pointerPos.x
       const { layout, options } = latest.current.state
-      if (dx || next.y !== cursor.y) movedAt = now
-      cursor = next
+      if (dx || y !== pointerPos.y) movedAt = now
+      pointerPos = { x, y }
       updateInput(now)
-      if (!entered || pointer || next.motion || Math.abs(dx) < 2 || next.y > layout.y || now - lastStroke < 1100) return
+      if (!entered || pointer || walkState.motion || Math.abs(dx) < 2 || y > layout.y || now - lastStroke < 1100) return
       if (direction && direction !== Math.sign(dx)) turns++
       direction = Math.sign(dx)
       stroked += Math.min(20, Math.abs(dx))
@@ -97,19 +97,25 @@ export function PetCanvas(props: CanvasProps) {
         latest.current.stroke()
       }
     }
+    function move(next: PetCursor) {
+      walkState = { motion: next.motion, vx: next.vx, vy: next.vy, speed: next.speed, dragging: Boolean(next.dragging) }
+      handlePointer(next.x, next.y, performance.now())
+    }
     const unsubscribe = bridge.cursor(move)
     const localMove = (event: PointerEvent) => {
-      if (event.pointerType === 'mouse' && !pointer) move({ x: event.clientX, y: event.clientY, motion: 0 })
+      if (event.pointerType === 'mouse' && !pointer) handlePointer(event.clientX, event.clientY, performance.now())
       if (!pointer || event.pointerId !== pointer.id || latest.current.state.wayland) return
       const dx = Math.round(event.screenX - pointer.x)
       const dy = Math.round(event.screenY - pointer.y)
       if (!pointer.dragging && Math.hypot(dx, dy) < 5) return
-      pointer.dragging = true
+      if (!pointer.dragging) {
+        pointer.dragging = true
+        bridge.send({ kind: 'dragStart' })
+      }
       pointer.x = event.screenX
       pointer.y = event.screenY
       pointer.motion = Math.sign(dx) || pointer.motion || 1
       node.dataset.drag = pointer.motion > 0 ? 'right' : 'left'
-      bridge.send({ kind: 'drag', dx, dy })
     }
     const down = (event: PointerEvent) => {
       if (event.button !== 0 || !hit(event.clientX, event.clientY) || pointer) return
@@ -143,13 +149,15 @@ export function PetCanvas(props: CanvasProps) {
       if (!loaded || now - last < 40) return
       last = now
       const { mood, state: current, reaction: effect } = latest.current
-      if (reaction !== effect) {
+      if (reaction?.at !== effect?.at) {
         reaction = effect
         if (effect && now - effect.at < 1000) animator.react(effect.action, now)
       }
       const look = current.options.gaze && image.naturalHeight >= 11 * CELL_H && now - movedAt < 3500
-      const gaze = look ? gazeCell(cursor.x - current.layout.x, cursor.y - current.layout.y) : undefined
-      const { row, col } = animator.sample(now, mood, pointer?.motion || cursor.motion, gaze)
+      const gaze = look ? gazeCell(pointerPos.x - current.layout.x, pointerPos.y - current.layout.y) : undefined
+      const activeMotion = pointer?.motion || walkState.motion
+      node.dataset.running = !pointer?.dragging && walkState.speed > 0.08 ? 'true' : 'false'
+      const { row, col } = animator.sample(now, mood, activeMotion, gaze)
       if (tile !== row * ATLAS_COLS + col) {
         tile = row * ATLAS_COLS + col
         node.dataset.pose = `${row}:${col}`
@@ -173,7 +181,7 @@ export function PetCanvas(props: CanvasProps) {
       if (captured) bridge.send({ kind: 'input', capture: false })
     }
   }, [bridge, state.asset])
-  return <canvas ref={canvas} width={CELL_W} height={CELL_H} className="fox" data-mood={props.mood}
+  return <canvas ref={canvas} width={CELL_W} height={CELL_H} className="fox" data-mode="2d" data-mood={props.mood}
     aria-label={state.catalog.find(pet => pet.id === state.options.pet)?.displayName}
     style={{ width: size * CELL_W / CELL_H, height: size }} />
 }

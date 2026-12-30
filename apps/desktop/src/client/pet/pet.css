@@ -21,10 +21,13 @@ button:active:not(:disabled) { transform: scale(.93); }
 :disabled { opacity: .53; cursor: default; }
 .pet { position: absolute; transform: translate(-50%, -50%); }
 .fox { display: block; cursor: grab; touch-action: none; filter: drop-shadow(0 3px 3px #42203d38); transform-origin: 50% 75%; }
+.fox-3d { filter: none; }
 .fox[data-drag] { cursor: grabbing; transform: rotate(7deg); }
 .fox[data-drag=left] { transform: rotate(-7deg); }
+.fox-3d[data-drag] { transform: none; }
 .fox[data-mood=working] { filter: drop-shadow(0 1px 5px #9980ff92); }
 .fox[data-mood=blocked] { filter: drop-shadow(0 2px 5px #ffb24fb3); }
+.fox-3d[data-mood=working], .fox-3d[data-mood=blocked] { filter: none; }
 .handle { position: absolute; bottom: -10px; left: 30%; width: 40%; height: 15px; -webkit-app-region: drag; }
 .handle::after { content: ''; display: block; height: 5px; border-radius: 8px; background: #ad788e; border: 1px solid #fff9; }
 .glass {

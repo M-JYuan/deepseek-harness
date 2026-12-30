@@ -33,7 +33,11 @@ export const petRequest: z.ZodType<PetRequest> = z.discriminatedUnion('kind', [
     }
     return result
   }) }),
-  z.strictObject({ kind: z.enum(['savePosition', 'resetPosition', 'choose', 'defaultDirectory', 'focus', 'menu', 'affection', 'hide', 'invalidAsset']) }),
+  z.strictObject({
+    kind: z.enum([
+      'dragStart', 'savePosition', 'resetPosition', 'choose', 'defaultDirectory', 'focus', 'menu', 'affection', 'hide', 'invalidAsset',
+    ]),
+  }),
 ])
 
 /** Serializes atomic writes and recovers valid individual fields from stale preferences. */

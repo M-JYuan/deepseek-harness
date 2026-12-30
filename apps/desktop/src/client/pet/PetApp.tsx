@@ -1,14 +1,21 @@
-/** Activity bubble, quick draft and local play interactions. */
+/** Activity bubble, quick draft and local 3D/2D play interactions. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { resolveDesktopLocale } from '../../locale.ts'
 import { petStatusKeys } from '../../pet-locale.ts'
 import { aggregatePetMood, rankBubbleItems, type Reaction } from '../../pet-engine.ts'
 import type { PetRendererState, PetWindowBridge } from '../../pet-ipc.ts'
+import type { FoxBodyPart, FoxGesture } from './Fox3DModel.ts'
+import { Pet3DCanvas } from './Pet3DCanvas.tsx'
 import { PetCanvas } from './PetCanvas.tsx'
 import { PetSettingsCard } from './PetSettingsCard.tsx'
 
 type Panel = 'settings' | 'ask' | null
-type Effect = { action: Reaction; at: number }
+type Effect = { kind: FoxGesture; at: number }
+
+function to2DReaction(kind: FoxGesture): Reaction {
+  if (kind === 'berry' || kind === 'stroke' || kind === 'hover') return kind
+  return 'poke'
+}
 
 /** @param props - Isolated pet capability. @returns The interactive transparent surface. */
 export function PetApp({ bridge }: { bridge: PetWindowBridge }) {
@@ -16,25 +23,35 @@ export function PetApp({ bridge }: { bridge: PetWindowBridge }) {
   const [selected, select] = useState<string>()
   const [panel, setPanel] = useState<Panel>(null)
   const [draft, setDraft] = useState('')
-  const [reaction, setReaction] = useState<Effect | null>(null)
+  const [gesture, setGesture] = useState<Effect | null>(null)
   const [greeting, greet] = useState(true)
+  const [webglFailed, setWebglFailed] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-  const play = useCallback((action: Reaction) => {
-    setReaction({ action, at: performance.now() })
-    if (action === 'berry' || action === 'stroke') bridge.send({ kind: 'affection' })
+
+  const play = useCallback((kind: FoxGesture) => {
+    setGesture({ kind, at: performance.now() })
+    if (kind === 'berry' || kind === 'stroke') bridge.send({ kind: 'affection' })
   }, [bridge])
   const stroke = useCallback(() => { play('stroke') }, [play])
   const close = useCallback(() => { setPanel(null) }, [])
+  const onFallback = useCallback(() => { setWebglFailed(true) }, [])
+
   const seen = new Set(state?.seen)
   const ranked = rankBubbleItems(state?.items ?? [], seen)
   const current = ranked.find(item => item.sessionId === selected) ?? ranked[0]
   const urgent = ranked.some(item => item.state !== 'working')
   const showTask = current && (urgent || (!state?.mainActive && state?.options.chatOpen))
-  const tap = useCallback(() => {
+
+  const tapPart = useCallback((part: FoxBodyPart) => {
     if (panel) close()
     else if (current && showTask) bridge.send({ kind: 'session', id: current.sessionId })
+    else if (part === 'ear') play('pokeEar')
+    else if (part === 'belly') play('pokeBelly')
+    else if (part === 'tail') play('pokeTail')
     else play('poke')
   }, [bridge, close, panel, play, current, showTask])
+  const tap2D = useCallback(() => { tapPart('head') }, [tapPart])
+
   useLayoutEffect(() => {
     let active = true
     const stopState = bridge.state((next) => {
@@ -45,15 +62,32 @@ export function PetApp({ bridge }: { bridge: PetWindowBridge }) {
       else play(action)
     })
     void bridge.initial().then((first) => {
-      if (active) setState(current => current?.asset ? current : first)
+      if (active) setState(currentState => currentState?.asset ? currentState : first)
     })
     const timer = setTimeout(() => { greet(false) }, 4800)
     const keys = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing) setPanel(null) }
     window.addEventListener('keydown', keys)
     return () => { active = false; clearTimeout(timer); stopState(); stopAction(); window.removeEventListener('keydown', keys) }
   }, [bridge, play])
+
+  // Close settings or ask popover cleanly when clicking outside its card.
+  useEffect(() => {
+    if (!panel) return
+    const outside = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target?.closest('[data-control]')) setPanel(null)
+    }
+    window.addEventListener('pointerdown', outside)
+    return () => { window.removeEventListener('pointerdown', outside) }
+  }, [panel])
+
+  // If WebGL fails while an external 3D GLB model is active, ask Main to fall back to the built-in pet.
+  useEffect(() => {
+    if (webglFailed && state?.assetFormat === 'model-3d') bridge.send({ kind: 'invalidAsset' })
+  }, [bridge, webglFailed, state?.assetFormat])
+
   const ready = !!state?.asset
-  const surface = panel ?? (showTask || ((reaction || greeting) && state?.options.chatOpen) ? 'bubble' : 'pet')
+  const surface = panel ?? (showTask || ((gesture || greeting) && state?.options.chatOpen) ? 'bubble' : 'pet')
   useLayoutEffect(() => {
     if (!ready) return
     // Report only content transitions, never the viewport or the layout sent back by Main.
@@ -61,36 +95,47 @@ export function PetApp({ bridge }: { bridge: PetWindowBridge }) {
     if (surface === 'ask') input.current?.focus()
   }, [bridge, ready, surface])
   useEffect(() => {
-    if (!reaction) return
-    const timer = setTimeout(() => { setReaction(null) }, 1950)
+    if (!gesture) return
+    const timer = setTimeout(() => { setGesture(null) }, 1950)
     return () => { clearTimeout(timer) }
-  }, [reaction])
+  }, [gesture])
   useEffect(() => {
     if (selected && !state?.items.some(item => item.sessionId === selected && item.state !== 'idle' && !state.seen.includes(selected))) select(undefined)
   }, [state, selected])
+
   if (!state?.asset) return null
   const { layout, options, items } = state
   const m = resolveDesktopLocale(state.locale).messages
   const mood = aggregatePetMood(items, seen)
   const name = state.catalog.find(entry => entry.id === options.pet)?.displayName
+  const use3D = state.assetFormat !== 'atlas-2d' && !webglFailed
   const cycle = (by: number) => {
     if (current) select(ranked[(ranked.indexOf(current) + by + ranked.length) % ranked.length]?.sessionId)
   }
-  const say = { poke: m.petHi, stroke: m.petHappy, berry: m.petYum, hover: m.petHi }
-  const line = reaction ? say[reaction.action] : m.petHi
+  const say: Record<FoxGesture, string> = {
+    poke: m.petHi, pokeEar: m.petEar, pokeBelly: m.petBelly, pokeTail: m.petTail,
+    stroke: m.petHappy, berry: m.petYum, hover: m.petHi,
+  }
+  const line = gesture ? say[gesture.kind] : m.petHi
+  const reaction2D = gesture ? { action: to2DReaction(gesture.kind), at: gesture.at } : null
   const left = state.wayland ? 4 : Math.max(12, Math.min(52, layout.x - 140))
+  const halfH = use3D && !state.wayland ? Math.round(options.size * 0.57) : options.size / 2
   const anchor = state.wayland ? { top: 4, height: 64 }
-    : layout.below ? { top: layout.y + options.size / 2 + 5 } : { bottom: 408 - layout.y + options.size / 2 + 5 }
+    : layout.below ? { top: layout.y + halfH + 6 } : { bottom: 408 - layout.y + halfH + 6 }
   const bubbleStyle: CSSProperties & { '--opacity': number; '--arrow': string } = {
     left, ...anchor, '--opacity': options.chatOpacity, '--arrow': `${Math.min(258, Math.max(21, layout.x - left))}px`,
   }
   return <main lang={state.locale} data-wayland={state.wayland ? surface : undefined}>
     <div className="pet" style={{ left: layout.x, top: layout.y }}>
-      <PetCanvas state={state} bridge={bridge} mood={mood} reaction={reaction} panel={!!panel} tap={tap} stroke={stroke} />
+      {use3D
+        ? <Pet3DCanvas state={state} bridge={bridge} mood={mood} gesture={gesture} panel={!!panel}
+          tap={tapPart} stroke={stroke} onFallback={onFallback} />
+        : <PetCanvas state={state} bridge={bridge} mood={mood} reaction={reaction2D} panel={!!panel}
+          tap={tap2D} stroke={stroke} />}
       {state.wayland && <div className="handle" data-control="" title={m.petWayland} />}
-      {reaction && <div className="effects" key={reaction.at} aria-hidden="true">
-        {reaction.action === 'berry' && <span className="berry">🍓</span>}
-        {['♥', '✦', '♥', '✧', '♥'].map((text, i) => <i key={i} style={{ '--n': i - 2, animationDelay: `${i * 70 + (reaction.action === 'berry' ? 360 : 0)}ms` } as CSSProperties}>{text}</i>)}
+      {gesture && <div className="effects" key={gesture.at} aria-hidden="true">
+        {!use3D && gesture.kind === 'berry' && <span className="berry">🍓</span>}
+        {['♥', '✦', '♥', '✧', '♥'].map((text, i) => <i key={i} style={{ '--n': i - 2, animationDelay: `${i * 70 + (gesture.kind === 'berry' ? 360 : 0)}ms` } as CSSProperties}>{text}</i>)}
       </div>}
     </div>
     {panel === 'settings' && <PetSettingsCard state={state} bridge={bridge} m={m} close={close} />}
@@ -108,7 +153,7 @@ export function PetApp({ bridge }: { bridge: PetWindowBridge }) {
         <button type="submit" disabled={!draft.trim()} aria-label={m.petDraft} title={m.petDraft}>↗</button>
         <button type="button" aria-label={m.cliCommandClose} onClick={() => { setPanel(null) }}>×</button>
       </form> : <>
-        <button className="message" onClick={tap}>
+        <button className="message" onClick={tap2D}>
           <b>{showTask ? `${current.isSubagent ? m.petChild : m.petSession} ${current.title}` : name}</b>
           <span role="status"><i className={`dot ${showTask ? current.state : 'idle'}`} />{showTask ? m[petStatusKeys[current.state]] : line}</span>
         </button>
@@ -118,7 +163,7 @@ export function PetApp({ bridge }: { bridge: PetWindowBridge }) {
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M5 4h14a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-5 4v-4a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3Z"/><path d="M7 10h10m-10 4h6"/></svg>
         </button>
         {!urgent && <button title={m.petBubble} aria-label={m.petBubble} onClick={() => {
-          greet(false); setReaction(null)
+          greet(false); setGesture(null)
           if (showTask) bridge.send({ kind: 'configure', patch: { chatOpen: false } })
         }}>×</button>}
       </>}

@@ -50,7 +50,8 @@ vi.mock('electron', () => ({
   app: { getPath: () => 'fake', getAppPath: () => 'fake', commandLine: { getSwitchValue: native.ozone } },
 }))
 vi.mock('../src/pet/loader.ts', () => ({
-  discoverPets: async () => [{ id: 'pink-fox', builtin: true }], loadPet: async () => 'atlas',
+  discoverPets: async () => [{ id: 'pink-fox', displayName: '玲娜贝儿', builtin: true, gazeEnabled: true, format: 'builtin-3d' }],
+  loadPet: async () => 'atlas',
 }))
 
 let controller: DesktopPetController | undefined
@@ -168,4 +169,34 @@ it.each(['linux', 'darwin', 'win32'])('retains positioning and mouse passthrough
   w.request({ kind: 'surface', surface: 'ask' })
   expect(w.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false, { forward: true })
   expect(w.setSize).not.toHaveBeenCalled()
+})
+
+it('emits smooth running velocity in follow mode and anchors dragStart to cursor', async () => {
+  const { w } = await fixture(true, 'x11', 'linux')
+  w.initial()
+  await w.finish()
+  w.request({ kind: 'configure', patch: { wanderMode: 'follow' } })
+  native.screen.getCursorScreenPoint.mockReturnValue({ x: 960, y: 500 })
+  vi.advanceTimersByTime(160)
+  const cursorCalls = w.webContents.send.mock.calls.filter(([name]) => name === PET_IPC.cursorUpdate)
+  const lastMove = cursorCalls.at(-1)?.[1] as { motion: number; vx: number; speed: number } | undefined
+  expect(lastMove).toBeDefined()
+  expect(lastMove?.motion).toBe(1)
+  expect(lastMove?.vx ?? 0).toBeGreaterThan(20)
+  expect(lastMove?.speed ?? 0).toBeGreaterThan(0.08)
+
+  // Cursor-anchored drag tracks pointer motion smoothly and clears velocity on release.
+  native.screen.getCursorScreenPoint.mockReturnValue({ x: 500, y: 500 })
+  w.request({ kind: 'dragStart' })
+  native.screen.getCursorScreenPoint.mockReturnValue({ x: 620, y: 540 })
+  vi.advanceTimersByTime(40)
+  const dragUpdate = w.webContents.send.mock.calls.filter(([name]) => name === PET_IPC.cursorUpdate).at(-1)?.[1] as
+    { dragging?: boolean; vx: number } | undefined
+  expect(dragUpdate?.dragging).toBe(true)
+  expect(dragUpdate?.vx ?? 0).toBeGreaterThan(0)
+  w.request({ kind: 'savePosition' })
+  const settled = w.webContents.send.mock.calls.filter(([name]) => name === PET_IPC.cursorUpdate).at(-1)?.[1] as
+    { dragging?: boolean; speed: number } | undefined
+  expect(settled?.dragging).toBe(false)
+  expect(settled?.speed).toBe(0)
 })
