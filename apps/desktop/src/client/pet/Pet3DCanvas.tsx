@@ -194,24 +194,33 @@ export function Pet3DCanvas(props: Canvas3DProps) {
       camera.updateProjectionMatrix()
     }
 
-    const hitTest = (clientX: number, clientY: number): FoxBodyPart | null => {
+    const hitTest = (clientX: number, clientY: number, forgiving = false): FoxBodyPart | null => {
       const rect = node.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return null
       if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null
       const targets = rig ? rig.hitTargets : glbHits
       if (!targets.length) return null
-      ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
-      raycaster.setFromCamera(ndc, camera)
-      const hits = raycaster.intersectObjects(targets, false)
-      const part = hits[0]?.object.userData.part as FoxBodyPart | undefined
-      return part ?? null
+      const probe = (px: number, py: number): FoxBodyPart | null => {
+        ndc.set(((px - rect.left) / rect.width) * 2 - 1, -((py - rect.top) / rect.height) * 2 + 1)
+        raycaster.setFromCamera(ndc, camera)
+        const hits = raycaster.intersectObjects(targets, false)
+        return (hits[0]?.object.userData.part as FoxBodyPart | undefined) ?? null
+      }
+      const exact = probe(clientX, clientY)
+      if (exact || !forgiving) return exact
+      // Small plush-edge halo so clicks & right-clicks near ears or paws never miss.
+      for (const [ox, oy] of [[-10, 0], [10, 0], [0, -10], [0, 10]] as const) {
+        const nearby = probe(clientX + ox, clientY + oy)
+        if (nearby) return nearby
+      }
+      return null
     }
 
     const updateInput = (now: number): FoxBodyPart | null => {
       const next = latest.current
       const { x, y } = pointerPos
       const control = document.elementFromPoint(x, y)?.closest('[data-control]')
-      const hitPart = !next.panel && !control && !next.state.options.clickThrough ? hitTest(x, y) : null
+      const hitPart = !next.panel && !control && !next.state.options.clickThrough ? hitTest(x, y, true) : null
       const over = hitPart !== null
       const shouldCapture = !!pointer || !!control || over
       if (shouldCapture !== captured) {
@@ -298,7 +307,7 @@ export function Pet3DCanvas(props: Canvas3DProps) {
 
     const down = (event: PointerEvent) => {
       if (pointer) return
-      const part = hitTest(event.clientX, event.clientY)
+      const part = hitTest(event.clientX, event.clientY, true)
       if (!part) return
       // Middle-click tosses a 3D toy for the fox to chase and fetch!
       if (event.button === 1) {
@@ -321,6 +330,8 @@ export function Pet3DCanvas(props: Canvas3DProps) {
 
     const up = (event: PointerEvent) => {
       if (!pointer || pointer.id !== event.pointerId) return
+      // On Linux X11, moving the BrowserWindow during drag can fire lostpointercapture while the button is still held.
+      if (event.type === 'lostpointercapture' && pointer.dragging && (event.buttons & 1)) return
       clearTimeout(holdTimer)
       holdTimer = undefined
       const { dragging, hugged, part } = pointer
@@ -377,7 +388,7 @@ export function Pet3DCanvas(props: Canvas3DProps) {
 
     const context = (event: MouseEvent) => {
       event.preventDefault()
-      if (hitTest(event.clientX, event.clientY)) bridge.send({ kind: 'menu' })
+      if (hitTest(event.clientX, event.clientY, true)) bridge.send({ kind: 'menu' })
     }
 
     const onContextLost = (event: Event) => {
@@ -387,10 +398,11 @@ export function Pet3DCanvas(props: Canvas3DProps) {
 
     node.addEventListener('pointerdown', down)
     window.addEventListener('pointermove', localMove)
+    window.addEventListener('pointerup', up)
     node.addEventListener('wheel', wheel, { passive: false })
     node.addEventListener('contextmenu', context)
     node.addEventListener('webglcontextlost', onContextLost)
-    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) node.addEventListener(name, up)
+    for (const name of ['pointercancel', 'lostpointercapture'] as const) node.addEventListener(name, up)
 
     let glbYaw = 0
     let glbPhase = 0
@@ -457,10 +469,11 @@ export function Pet3DCanvas(props: Canvas3DProps) {
       unsubscribe()
       node.removeEventListener('pointerdown', down)
       window.removeEventListener('pointermove', localMove)
+      window.removeEventListener('pointerup', up)
       node.removeEventListener('wheel', wheel)
       node.removeEventListener('contextmenu', context)
       node.removeEventListener('webglcontextlost', onContextLost)
-      for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) node.removeEventListener(name, up)
+      for (const name of ['pointercancel', 'lostpointercapture'] as const) node.removeEventListener(name, up)
       if (pointer?.dragging) bridge.send({ kind: 'savePosition' })
       if (captured) bridge.send({ kind: 'input', capture: false })
       rig?.dispose()

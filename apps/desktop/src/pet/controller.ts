@@ -154,8 +154,11 @@ export class DesktopPetController {
     clearTimeout(this.frame)
     this.frame = undefined
     if (this.disposed || !this.window || this.wayland || !this.ready) return
+    const insideWindow = this.lastCursor !== undefined
+      && this.lastCursor.x >= -24 && this.lastCursor.x <= PET_WINDOW.width + 24
+      && this.lastCursor.y >= -24 && this.lastCursor.y <= PET_WINDOW.height + 24
     const fast = this.dragging || this.flinging || !!this.fetchQuest || this.config.wanderMode !== 'off'
-      || Math.abs(this.vel[0]) > 4 || Math.abs(this.vel[1]) > 4
+      || insideWindow || Math.abs(this.vel[0]) > 4 || Math.abs(this.vel[1]) > 4
     this.frame = setTimeout(() => {
       this.tick()
       this.scheduleTick()

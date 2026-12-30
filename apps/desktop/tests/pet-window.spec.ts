@@ -169,7 +169,7 @@ it.each(['linux', 'darwin', 'win32'])('retains positioning and mouse passthrough
   expect(w.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
   w.request({ kind: 'surface', surface: 'bubble' })
   vi.advanceTimersByTime(65)
-  expect(native.screen.getCursorScreenPoint).toHaveBeenCalledOnce()
+  expect(native.screen.getCursorScreenPoint).toHaveBeenCalled()
   w.request({ kind: 'surface', surface: 'ask' })
   expect(w.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false, { forward: true })
   expect(w.setSize).not.toHaveBeenCalled()

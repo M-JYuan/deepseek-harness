@@ -3,7 +3,10 @@ const translations = {
   petShow: ['Show desktop pet', '显示桌面宠物', 'ペットを表示', 'Mostrar mascota', 'Afficher le compagnon', 'Haustier anzeigen', 'Показать питомца', 'Exibir mascote'],
   petHide: ['Hide desktop pet', '隐藏桌面宠物', 'ペットを隠す', 'Ocultar mascota', 'Masquer le compagnon', 'Haustier ausblenden', 'Скрыть питомца', 'Ocultar mascote'],
   petSettings: ['Pet settings', '桌宠设置', 'ペット設定', 'Ajustes de mascota', 'Réglages du compagnon', 'Haustiereinstellungen', 'Настройки питомца', 'Configurar mascote'],
-  petThrough: ['Click through', '整窗穿透', 'クリック透過', 'Clic a través', 'Clic traversant', 'Klicks durchlassen', 'Пропускать клики', 'Ignorar cliques'],
+  petThrough: [
+    'Ignore clicks (click-through)', '锁定穿透（忽略点击）', 'クリック透過（操作無効）', 'Ignorar clics (traspasar)',
+    'Ignorer les clics (traversant)', 'Klicks ignorieren (durchlassen)', 'Игнорировать клики', 'Ignorar cliques (bloqueado)',
+  ],
   petFeed: ['Give a berry', '喂一颗草莓', 'いちごをあげる', 'Dar una fresa', 'Donner une fraise', 'Erdbeere geben', 'Угостить клубникой', 'Dar um morango'],
   petStroke: ['Pat head', '摸摸头', '頭をなでる', 'Acariciar', 'Caresser', 'Streicheln', 'Погладить', 'Fazer carinho'],
   petAsk: ['Quick draft', '快捷提问', '質問を下書き', 'Borrador', 'Brouillon', 'Kurzfrage', 'Быстрый вопрос', 'Pergunta rápida'],
