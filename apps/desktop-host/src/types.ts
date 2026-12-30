@@ -44,3 +44,43 @@ export interface SharedTextureMainReply {
   value?: unknown
   error?: string
 }
+
+/** Semantic state used as the pet's localized message key. */
+export type DesktopPetSessionState = 'blocked' | 'error' | 'working' | 'done' | 'idle'
+
+/** Live session summary; never includes conversation or tool content. */
+export interface DesktopPetSessionItem {
+  /** Session to open in the desktop shell. */
+  readonly sessionId: string
+  /** Direct creator when this is a subagent with known lineage. */
+  readonly parentSessionId?: string
+  /** Short, non-content identifier for display. */
+  readonly title: string
+  /** Latest observed activity. */
+  readonly state: DesktopPetSessionState
+  /** Epoch milliseconds of the last visible transition, unchanged by refreshes. */
+  readonly updatedAt: number
+  /** Whether the session was created for a delegated agent. */
+  readonly isSubagent: boolean
+}
+
+/** Complete replacement for one Host's live pet state. */
+export interface DesktopPetStatusSnapshot {
+  /** One row per loaded agent. */
+  readonly items: readonly DesktopPetSessionItem[]
+  /** Last known number of active Host-wide scheduled tasks, initially zero. */
+  readonly scheduledCount: number
+  /** Epoch milliseconds when the Host published this replacement. */
+  readonly updatedAt: number
+}
+
+/** Host → Main update on the private child-process channel. */
+export interface DesktopPetStatusHostMessage {
+  readonly type: 'pet-status'
+  readonly snapshot: DesktopPetStatusSnapshot
+}
+
+/** Main → Host request for the current state, including after the pet reopens. */
+export interface DesktopPetStatusMainMessage {
+  readonly type: 'pet-status-request'
+}

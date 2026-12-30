@@ -17,6 +17,8 @@ import * as sharedTexture from './shared-texture.ts'
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
+import { installDesktopPetStatus } from './pet-status.ts'
+import type { DesktopPetStatusHostMessage, DesktopPetStatusMainMessage } from './types.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
@@ -79,6 +81,7 @@ async function main(): Promise<void> {
   const control: {
     updateTasks?: ReturnType<typeof installDesktopUpdateTaskControl>
     quitInspection?: ReturnType<typeof installDesktopQuitInspection>
+    petStatus?: ReturnType<typeof installDesktopPetStatus>
   } = {}
   const stop = (): Promise<void> => stopping ??= (async () => {
     for (const abort of dragReads.values()) abort.abort()
@@ -95,6 +98,10 @@ async function main(): Promise<void> {
   process.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
     if (message.type === 'shutdown') { void stop(); return }
+    if (message.type === ('pet-status-request' satisfies DesktopPetStatusMainMessage['type'])) {
+      if (stopping === undefined) control.petStatus?.refresh()
+      return
+    }
     if (message.type === 'file-drag-cancel') {
       if ('requestId' in message && typeof message.requestId === 'number') dragReads.get(message.requestId)?.abort()
       return
@@ -178,6 +185,12 @@ async function main(): Promise<void> {
   const injections = ctx.webServer.collectIndexInjections(admission.peer)
   if (!canPublish()) return
   process.send?.({ type: 'ready', url, injections }, (error) => { if (error !== null) console.error(error) })
+  control.petStatus = installDesktopPetStatus(ctx, (snapshot) => {
+    if (!canPublish()) return
+    void send({ type: 'pet-status', snapshot } satisfies DesktopPetStatusHostMessage).catch(() => {
+      if (canPublish()) ctx.logger('desktop-pet').warn('Could not deliver desktop pet status')
+    })
+  })
 }
 
 if (import.meta.main) {

@@ -390,6 +390,15 @@ vi.mock('../src/project-manager.ts', () => ({
 
   },
 }))
+// The companion owns a separate transparent window, not one of the workspace or update windows in this fixture.
+vi.mock('../src/pet/controller.ts', () => ({ DesktopPetController: class {
+  channel = {}
+  initialize = vi.fn(async () => {})
+  sync = vi.fn()
+  setMainWindowActive = vi.fn()
+  menu = () => []
+  dispose = vi.fn(async () => {})
+} }))
 vi.mock('../src/host-process.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/host-process.ts')>(), DesktopHostProcess: harness.FakeHost,
 }))

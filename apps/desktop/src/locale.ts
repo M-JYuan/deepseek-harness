@@ -1,6 +1,9 @@
 /** Typed shell copy for every shipped language owned by the Electron shell. */
 
+import { petStrings } from './pet-locale.ts'
+
 export const en = {
+  ...petStrings(0),
   cliCommandMenu: 'Manage dsh Command…',
   cliCommandTitle: 'Manage dsh Command',
   cliCommandAppImage: 'AppImage: {path}\n\nIf you move or rename the AppImage, launch it once from its new location.',
@@ -227,6 +230,7 @@ export const en = {
 export type DesktopMessages = { readonly [Key in keyof typeof en]: string }
 
 export const zh = {
+  ...petStrings(1),
   cliCommandMenu: '管理 dsh 命令…',
   cliCommandTitle: '管理 dsh 命令',
   cliCommandAppImage: 'AppImage：{path}\n\n移动或重命名 AppImage 后，请从新位置启动一次应用。',
@@ -451,6 +455,7 @@ export const zh = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
+  ...petStrings(2),
   cliCommandMenu: 'dsh コマンドを管理…',
   cliCommandTitle: 'dsh コマンドを管理',
   cliCommandAppImage: 'AppImage: {path}\n\nAppImage を移動または名前変更した場合は、新しい場所から一度起動してください。',
@@ -675,6 +680,7 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
+  ...petStrings(3),
   cliCommandMenu: 'Administrar el comando dsh…',
   cliCommandTitle: 'Administrar el comando dsh',
   cliCommandAppImage: 'AppImage: {path}\n\nSi mueve o cambia el nombre de la AppImage, iníciela una vez desde su nueva ubicación.',
@@ -899,6 +905,7 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
+  ...petStrings(4),
   cliCommandMenu: 'Gérer la commande dsh…',
   cliCommandTitle: 'Gérer la commande dsh',
   cliCommandAppImage: 'AppImage : {path}\n\nSi vous déplacez ou renommez l’AppImage, lancez-la une fois depuis son nouvel emplacement.',
@@ -1123,6 +1130,7 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
+  ...petStrings(5),
   cliCommandMenu: 'dsh-Befehl verwalten…',
   cliCommandTitle: 'dsh-Befehl verwalten',
   cliCommandAppImage: 'AppImage: {path}\n\nStarten Sie das AppImage nach dem Verschieben oder Umbenennen einmal am neuen Speicherort.',
@@ -1347,6 +1355,7 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
+  ...petStrings(6),
   cliCommandMenu: 'Управление командой dsh…',
   cliCommandTitle: 'Управление командой dsh',
   cliCommandAppImage: 'AppImage: {path}\n\nПосле перемещения или переименования AppImage запустите его один раз из нового расположения.',
@@ -1571,6 +1580,7 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
+  ...petStrings(7),
   cliCommandMenu: 'Gerenciar comando dsh…',
   cliCommandTitle: 'Gerenciar comando dsh',
   cliCommandAppImage: 'AppImage: {path}\n\nSe mover ou renomear o AppImage, inicie-o uma vez no novo local.',

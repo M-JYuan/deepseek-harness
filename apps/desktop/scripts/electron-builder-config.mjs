@@ -150,6 +150,8 @@ export function createElectronBuilderConfig(
       'lib/main.js',
       'lib/operation-report-worker.js',
       'lib/welcome/**/*',
+      'lib/pet/**/*',
+      'lib/preload-pet.cjs',
       'lib/preload-app.cjs',
       'lib/preload-mandatory.cjs',
       'lib/preload-platform-account.cjs',
@@ -169,6 +171,7 @@ export function createElectronBuilderConfig(
     asarUnpack: unpack,
     extraResources: [
       { from: buildPaths.runtime, to: 'runtime' },
+      { from: fileURLToPath(new URL('../resources/pets', import.meta.url)), to: 'pets' },
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),

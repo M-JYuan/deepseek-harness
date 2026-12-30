@@ -1,0 +1,94 @@
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#302034, #fff4fa);
+  --quiet: light-dark(#765c70, #dcc5d8);
+  --rose: light-dark(#b54367, #ff98b7);
+  --fill: light-dark(#fffbfd, #302735);
+  --wash: light-dark(#f9eaf1, #4d394e);
+  --line: light-dark(#6d2d501c, #ffd6ee24);
+  font: 13px/1.4 system-ui, sans-serif;
+  color: var(--ink);
+  user-select: none;
+}
+* { box-sizing: border-box; }
+body { background: transparent; overflow: hidden; margin: 0; }
+button, select, input { color: inherit; font: inherit; border: 0; background: transparent; accent-color: var(--rose); }
+button, select, input[type=checkbox], input[type=range] { cursor: pointer; }
+button { display: inline-grid; place-items: center; border-radius: 10px; padding: 5px 8px; }
+button:hover:not(:disabled) { background: var(--wash); color: var(--rose); }
+button:active:not(:disabled) { transform: scale(.93); }
+:focus-visible { outline: 2px solid var(--rose); outline-offset: 1px; }
+:disabled { opacity: .53; cursor: default; }
+.pet { position: absolute; transform: translate(-50%, -50%); }
+.fox { display: block; cursor: grab; touch-action: none; filter: drop-shadow(0 3px 3px #42203d38); transform-origin: 50% 75%; }
+.fox[data-drag] { cursor: grabbing; transform: rotate(7deg); }
+.fox[data-drag=left] { transform: rotate(-7deg); }
+.fox[data-mood=working] { filter: drop-shadow(0 1px 5px #9980ff92); }
+.fox[data-mood=blocked] { filter: drop-shadow(0 2px 5px #ffb24fb3); }
+.handle { position: absolute; bottom: -10px; left: 30%; width: 40%; height: 15px; -webkit-app-region: drag; }
+.handle::after { content: ''; display: block; height: 5px; border-radius: 8px; background: #ad788e; border: 1px solid #fff9; }
+.glass {
+  position: absolute;
+  border: 1px solid light-dark(#fff9, #ffe1f338);
+  background: color-mix(in srgb, var(--fill) calc(100% * var(--opacity, .97)), transparent);
+  box-shadow: inset 0 0 0 1px var(--line), 0 5px 14px #36203626;
+  backdrop-filter: blur(24px) saturate(1.15);
+  animation: arrive .2s ease-out;
+}
+.bubble { display: flex; align-items: center; width: 280px; min-height: 54px; padding: 6px 8px; border-radius: 20px; }
+.bubble::after { content: ''; position: absolute; bottom: -7px; left: var(--arrow); transform: translateX(-50%); border-top: 7px solid var(--fill); border-inline: 8px solid transparent; }
+.bubble[data-below=true]::after { bottom: auto; top: -7px; transform: translateX(-50%) rotate(180deg); }
+.bubble button:not(.message), header button { width: 27px; height: 29px; padding: 0; font-size: 18px; color: var(--quiet); }
+.message { flex: 1; text-align: left; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding-inline: 7px; }
+.message b, .message span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.message span { font-size: 12px; color: var(--quiet); }
+.dot { display: inline-block; margin-right: 6px; width: 8px; height: 8px; border-radius: 100%; background: var(--rose); }
+.dot.blocked { background: #ee941e; }
+.dot.error { background: #ec4966; }
+.dot.done { background: #1fb58b; }
+.dot.working { border: 2px solid #9165e4; border-top-color: transparent; animation: spin .85s linear infinite; background: none; }
+form { display: flex; width: 100%; align-items: center; gap: 4px; }
+form input { flex: 1; background: var(--fill); border-radius: 11px; padding: 7px; min-width: 0; user-select: text; }
+form button[type=submit] { background: var(--wash); color: var(--rose); }
+.settings { inset: 10px 12px 14px; border-radius: 23px; padding: 11px 14px; display: flex; flex-direction: column; }
+/* Keep the same 320×384 card and leave the native drag handle exposed below it. */
+[data-wayland=settings] .settings { inset: 4px 4px 18px; }
+[data-wayland=settings] .fox, [data-wayland=settings] .effects { visibility: hidden; }
+header, footer, .actions, .fields label { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
+header { border-bottom: 1px solid var(--line); padding: 0 0 8px 3px; margin-bottom: 8px; }
+header strong { font-size: 15px; }
+.bond { margin-left: auto; color: var(--rose); font-weight: 600; border-radius: 20px; background: var(--wash); padding: 3px 9px; }
+.fields { overflow: auto; padding: 3px; scrollbar-width: thin; }
+.fields > select { width: 100%; }
+.fields select { background: var(--wash); border-radius: 9px; padding: 5px 8px; min-width: 0; max-width: 100%; }
+.fields label { min-height: 28px; font-size: 12px; }
+.fields button { font-size: 12px; color: var(--rose); }
+.fields [role=alert] { font-size: 12px; color: var(--rose); margin: 4px 0; }
+.fields input[type=range] { width: 80px; flex: 1; min-width: 40px; }
+.fields output { font-size: 11px; text-align: right; width: 39px; font-variant-numeric: tabular-nums; color: var(--quiet); }
+.fields input[role=switch] { appearance: none; width: 31px; height: 18px; margin: 0; border-radius: 12px; background: light-dark(#ccbdc7, #6e5c70); transition: background .15s; }
+.fields input[role=switch]:checked { background: var(--rose); }
+.fields input[role=switch]::before { content: ''; width: 14px; height: 14px; background: white; display: block; border-radius: 50%; margin: 2px; transition: transform .15s; }
+.fields input[role=switch]:checked::before { transform: translateX(13px); }
+footer { color: var(--quiet); font-size: 11px; margin-top: 5px; border-top: 1px solid var(--line); padding-top: 4px; }
+.effects { position: absolute; inset: 0; pointer-events: none; }
+.effects i, .berry { position: absolute; left: 50%; font-style: normal; opacity: 0; }
+.effects i { color: #ff5186; text-shadow: 0 0 3px white; font-size: 18px; top: 42%; animation: hearts 1s ease-out forwards; }
+.effects i:nth-child(even) { color: #ffbd43; font-size: 23px; }
+.berry { top: 38%; font-size: 22px; animation: catch .65s ease-in forwards; }
+@keyframes arrive { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes hearts {
+  0% { transform: translate(-50%,0) scale(.3); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translate(calc(var(--n) * 23px - 50%),-67px) rotate(calc(var(--n) * 14deg)); opacity: 0; }
+}
+@keyframes catch {
+  0% { transform: translate(-50%,-68px) rotate(-35deg); opacity: 1; }
+  70% { transform: translate(-50%,-10px) rotate(10deg); opacity: 1; }
+  100% { transform: translate(-50%,0) scale(.1); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .effects { display: none; }
+  .glass, .dot.working { animation: none; }
+}

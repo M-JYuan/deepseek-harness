@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   stopHost: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
   loadWorkspace: vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined),
   showWorkspace: vi.fn(),
+  syncPet: vi.fn(),
   showInactiveWorkspace: vi.fn(),
   focusWorkspace: vi.fn(),
   moveTopWorkspace: vi.fn(),
@@ -110,6 +111,14 @@ vi.mock('electron', () => ({
   Menu: { buildFromTemplate: state.menu, setApplicationMenu: vi.fn() },
   nativeImage: { createFromPath: (path: string) => ({ path, resize: (size: Electron.Size) => ({ path, ...size }) }) },
 }))
+vi.mock('../src/pet/controller.ts', () => ({ DesktopPetController: class {
+  channel = {}
+  initialize = vi.fn(async () => {})
+  sync = state.syncPet
+  setMainWindowActive = vi.fn()
+  menu = () => []
+  dispose = vi.fn(async () => {})
+} }))
 // The Windows tray relabels through Menu as well; keep the menu call counts below platform-neutral.
 vi.mock('../src/tray.ts', () => ({ DesktopTray: class { relabel() {} dispose() {} } }))
 
@@ -234,6 +243,7 @@ it.each([['darwin', false], ['linux', false], ['win32', true]] as const)('starts
   }
   await vi.waitFor(() => { expect(state.operations).toBeDefined() })
   expect(state.startHost).toHaveBeenCalledOnce()
+  expect(state.syncPet).not.toHaveBeenCalledWith(true)
   expect(state.loadWorkspace).toHaveBeenCalledExactlyOnceWith('dsh-app://app/')
   expect(state.showWorkspace).not.toHaveBeenCalled()
   state.loadWorkspace.mockClear()
@@ -288,6 +298,7 @@ it.each([['darwin', false], ['linux', false], ['win32', true]] as const)('starts
     webPreferences: { contextIsolation: true, sandbox: true },
   })
   expect(state.closeWelcome).toHaveBeenCalledOnce()
+  expect(state.syncPet).toHaveBeenLastCalledWith(true)
   activate()
   expect(state.showWorkspace).toHaveBeenCalledTimes(3)
   expect(state.quit).not.toHaveBeenCalled()
@@ -322,6 +333,7 @@ it.each([['darwin', false], ['linux', false], ['win32', true]] as const)('starts
   state.expiryListener!()
   await vi.waitFor(() => { expect(state.beforeWelcome).toHaveBeenCalledTimes(welcomeCount + 1) })
   expect(await state.operations!.takeNotice()).toBe('session-expired')
+  expect(state.syncPet).toHaveBeenLastCalledWith(false)
   expect(await state.operations!.takeNotice()).toBeUndefined()
   state.accountListener!({ ...account, status: 'signed-out', attempt: null })
   await vi.advanceTimersByTimeAsync(0)

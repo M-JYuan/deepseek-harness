@@ -21,6 +21,8 @@ export const DESKTOP_IPC = {
   shortcutsRecording: 'dsh-desktop:shortcuts-recording',
   boot: 'dsh-desktop:boot',
   enterWorkspace: 'dsh-desktop:enter-workspace',
+  petNavigateSession: 'dsh-desktop:pet-navigate-session',
+  petQuickPrompt: 'dsh-desktop:pet-quick-prompt',
   onboardingActive: 'dsh-desktop:onboarding-active',
   onboardingApiKey: 'dsh-desktop:onboarding-api-key',
   bootFailed: 'dsh-desktop:boot-failed',
@@ -98,6 +100,10 @@ export interface DesktopUpdatePresentation {
 
 /** Product documents cannot supply update versions, package URLs, or installation authorization. */
 export interface DshDesktopProductApi {
+  /** Only the primary product document receives user-initiated pet navigation. */
+  readonly pet?: {
+    subscribe(listener: (request: { kind: 'open-session'; sessionId: string } | { kind: 'quick-prompt'; prompt: string }) => void): () => void
+  }
   readonly fileActions: DesktopFileActions
   readonly protocolVersion: 1
   readonly browser: DesktopBrowserBridge

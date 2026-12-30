@@ -74,6 +74,7 @@ import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { hasLinuxTrayHost, hasLinuxTrayItem } from './linux-tray.ts'
 import { DesktopTray } from './tray.ts'
+import { DesktopPetController } from './pet/controller.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 
 let appImageWork = Promise.resolve()
@@ -560,6 +561,19 @@ async function main(): Promise<void> {
     }
     return mainWindow
   }
+  const petNavigate = (channel: string, value: string): void => {
+    focusPrimaryWindow()
+    if (quitting || !enteredWorkspace || isMandatory() || !mainWindow || mainWindow.isDestroyed()
+      || updateOverlays.input(mainWindow).blocked || mainWindow.webContents.isLoadingMainFrame()
+      || !mainWindow.webContents.getURL().startsWith(applicationUrl)) return
+    mainWindow.webContents.send(channel, value)
+  }
+  const pet = new DesktopPetController({
+    locale: currentDesktopLocale, relabel: () => { refreshApplicationMenu() }, focus: () => { focusPrimaryWindow() },
+    openSession: (id) => { petNavigate(DESKTOP_IPC.petNavigateSession, id) },
+    draft: (text) => { petNavigate(DESKTOP_IPC.petQuickPrompt, text) },
+  })
+  await pet.initialize()
   const textures = createDesktopSharedTextures(app.getAppPath(), () => mainWindow)
   app.on('child-process-gone', (_event, details) => {
     // A new GPU process can composite on another adapter.
@@ -592,7 +606,7 @@ async function main(): Promise<void> {
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
-      channels: [textures.channel],
+      channels: [textures.channel, pet.channel],
       onFailure(error) {
         void textures.dispose().catch((closeError: unknown) => { console.error('Shared texture cleanup failed', closeError) })
         onFailure(error)
@@ -1344,6 +1358,7 @@ async function main(): Promise<void> {
     { type: 'separator' },
     shortcuts.settingsMenuItem(currentDesktopLocale().messages.settingsMenu,
       enteredWorkspace && !isMandatory(), () => { focusPrimaryWindow() }),
+    ...pet.menu(),
     { type: 'separator' },
     { label: currentDesktopLocale().messages.checkUpdatesMenu, click: () => { void openUpdatePrompt(true) } },
     ...process.platform === 'darwin' || process.platform === 'win32'
@@ -1369,6 +1384,7 @@ async function main(): Promise<void> {
     devToolsF12Shortcut,
   ]
   const refreshApplicationMenu = (): void => {
+    pet.sync(enteredWorkspace && !isMandatory() && !quitting && mainWindow !== undefined)
     const items = (): MenuItemConstructorOptions[] => {
       if (process.platform === 'win32') return windowsDevToolsShortcuts
       // The hidden Quit menu item registers Ctrl+Q for the custom Linux caption.
@@ -1387,7 +1403,7 @@ async function main(): Promise<void> {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
     try {
       tray = new DesktopTray({ iconPath: process.platform === 'linux' ? applicationIconPath : trayIconPath, locale: currentDesktopLocale,
-        open: () => { focusPrimaryWindow() }, quit: () => { app.quit() } })
+        open: () => { focusPrimaryWindow() }, quit: () => { app.quit() }, petMenu: () => pet.menu() })
     } catch (error) { console.warn('desktop tray: unavailable', error) }
   }
   if (process.platform === 'win32' || (process.platform === 'linux' && desktopSettings.linuxTrayEnabled && await hasLinuxTrayHost())) createDesktopTray()
@@ -1534,6 +1550,10 @@ async function main(): Promise<void> {
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
     window.on('focus', automaticCheck)
+    window.on('focus', () => { pet.setMainWindowActive(true) })
+    window.on('blur', () => { pet.setMainWindowActive(false) })
+    window.on('hide', () => { pet.setMainWindowActive(false) })
+    window.on('show', () => { pet.setMainWindowActive(window.isFocused()) })
     // Linux separates the caption button from compositor close requests.
     if (process.platform === 'linux') bindLinuxClose(window, () => false)
     else window.on('close', (event) => {
@@ -1559,6 +1579,7 @@ async function main(): Promise<void> {
     window.on('closed', () => {
       if (mainWindow !== window) return
       mainWindow = undefined
+      pet.sync(false)
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
     })
     window.webContents.on('console-message', (details) => {
@@ -1598,6 +1619,7 @@ async function main(): Promise<void> {
     const wasInWorkspace = enteredWorkspace
     enteredWorkspace = true
     if (!wasInWorkspace) refreshApplicationMenu()
+    else pet.sync(!isMandatory())
     if (welcomeWindow !== undefined) {
       welcomeWindow.close()
       window.webContents.send(DESKTOP_IPC.enterWorkspace)
@@ -1734,7 +1756,7 @@ async function main(): Promise<void> {
   })
 
   app.on('activate', (_event, hasVisibleWindows) => {
-    if (!hasVisibleWindows) focusPrimaryWindow()
+    if (!hasVisibleWindows || (enteredWorkspace && !mainWindow?.isVisible())) focusPrimaryWindow()
   })
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
@@ -1753,7 +1775,7 @@ async function main(): Promise<void> {
     updateSchedule.dispose()
     updateDialog.dispose()
     mandatoryUI?.dispose()
-    void Promise.all([stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
+    void Promise.all([pet.dispose(), stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
       backend.close().then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
         await operationJournal?.drain(500)
         throw error
@@ -1772,6 +1794,7 @@ async function main(): Promise<void> {
       tray?.dispose()
       updateDialog.dispose()
       mandatoryUI?.dispose()
+      void pet.dispose().catch((error: unknown) => { console.error('Desktop pet shutdown failed', error) })
       // Installation preparation already awaited Platform storage cleanup.
       void platformView.dispose().catch((error: unknown) => { console.error(error) })
       return

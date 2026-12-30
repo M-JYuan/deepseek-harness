@@ -33,6 +33,22 @@ it('reads only native login API-key presence through the onboarding bridge', asy
   expect(electron.ipcRenderer.invoke).toHaveBeenCalledWith(DESKTOP_IPC.onboardingApiKey)
 })
 
+it('forwards pet actions without the native IPC event and unregisters both listeners', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  const listener = vi.fn()
+  const stop = api.pet!.subscribe(listener)
+  for (const channel of [DESKTOP_IPC.petNavigateSession, DESKTOP_IPC.petQuickPrompt]) {
+    const receive = electron.ipcRenderer.on.mock.calls.find(([name]) => name === channel)?.[1] as (event: object, value: string) => void
+    receive({ sender: 'not exposed' }, 'example')
+  }
+  expect(listener.mock.calls).toEqual([[{ kind: 'open-session', sessionId: 'example' }], [{ kind: 'quick-prompt', prompt: 'example' }]])
+  stop()
+  expect(electron.ipcRenderer.off).toHaveBeenCalledWith(DESKTOP_IPC.petNavigateSession, expect.any(Function))
+  expect(electron.ipcRenderer.off).toHaveBeenCalledWith(DESKTOP_IPC.petQuickPrompt, expect.any(Function))
+})
+
 it('exposes onboarding size activation to the application document', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
   await import('../src/preload-app.ts')

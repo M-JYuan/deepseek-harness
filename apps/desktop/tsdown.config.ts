@@ -60,6 +60,16 @@ export default defineConfig([
     onSuccess: async () => {
       await build({
         configFile: false,
+        root: fileURLToPath(new URL('.', import.meta.url)),
+        esbuild: { jsx: 'automatic' },
+        define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+        build: {
+          outDir: 'lib/pet', emptyOutDir: true,
+          lib: { entry: 'src/client/pet/pet.tsx', formats: ['iife'], name: 'DesktopPet', fileName: () => 'pet.js', cssFileName: 'pet' },
+        },
+      })
+      await build({
+        configFile: false,
         plugins: [{
           name: 'desktop-shell-assets',
           async generateBundle() {
@@ -97,7 +107,7 @@ export default defineConfig([
     clean: false,
     deps: { neverBundle: ['electron'] },
   },
-  ...(['preload-app', 'preload-welcome', 'preload-platform-account', 'preload-mandatory', 'preload-update-dialog'] as const).map(name => ({
+  ...(['preload-app', 'preload-pet', 'preload-welcome', 'preload-platform-account', 'preload-mandatory', 'preload-update-dialog'] as const).map(name => ({
     // Sandboxed Electron preloads run as CommonJS even though the application package is ESM.
     entry: { [name]: `lib/types/${name}.js` },
     plugins: [packagedImportsPlugin(preloadImports)],

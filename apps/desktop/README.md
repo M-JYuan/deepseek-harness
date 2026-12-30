@@ -59,6 +59,12 @@ Desktop microphone access is restricted to audio requests from the primary `dsh-
 
 Press F12 (Fn+F12 on media-key keyboards), Command+Option+I on macOS, or Ctrl+Shift+I on Windows and Linux to toggle DevTools for the focused application page, including in packaged builds. The application menu shows a localized “Developer tools” command in a separate group before Hide and Quit (before Exit on Windows). Windows and Linux expose it in the titlebar application popup; their hidden native application menus register the shortcuts. macOS keeps a hidden F12 shortcut alias in its application menu. Update overlays and packaged embedded browser guests disable DevTools.
 
+### Desktop pet
+
+The desktop companion appears after workspace entry. Click to play, double-click to show the workspace, drag to move, or brush back and forth over its head to increase affection. Right-click to give a berry, start a quick draft, or open settings. Quick drafts append to the workspace composer without sending. Click a task bubble to open its session or a subagent’s parent. Bubbles show short identifiers and status only. Restore a hidden or click-through pet from the application menu or tray. Native Wayland uses a drag handle and local gaze instead of desktop-wide following and wandering.
+
+Each pet lives in a subdirectory of the selected root or the `pets` folder under `CODEX_HOME` (by default, the local Codex home). Its `pet.json` requires `id` and `displayName`. The optional `spritesheetPath` defaults to `spritesheet.webp`. Static WebP or PNG sheets up to 20 MiB have eight columns and 9–32 rows of 192 × 208 pixel cells. Rows 10 and 11 provide sixteen gaze directions. Preferences live in `desktop/pet.json` under Electron user data. Notifications and automatic movement are off by default. The companion is not part of the web app.
+
 <a id="terminal-command"></a>
 
 ## Terminal command

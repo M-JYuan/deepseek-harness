@@ -263,6 +263,26 @@ function viewInstance(slots: SlotRegistry) {
 const settled = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0) })
 
 describe('ui-workspace apply', () => {
+  it('opens pet session links and appends quick questions as drafts only while mounted', async () => {
+    const b = await bench()
+    const unsubscribe = vi.fn()
+    const subscribe = vi.fn((_listener: (request: object) => void) => unsubscribe)
+    vi.stubGlobal('dshDesktop', { pet: { subscribe } })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    onTestFinished(() => b.ctx.fiber.dispose())
+    const plugin = b.ctx.plugin({ inject: [...inject], apply }, syncedConfig({ recentViewLimit: 10 }))
+    await plugin.await()
+    const open = vi.spyOn(b.ctx.uiWorkspace, 'openSession').mockImplementation(() => {})
+    const draft = vi.spyOn(b.ctx.uiWorkspace, 'startSession').mockImplementation(() => {})
+    const receive = subscribe.mock.calls[0]![0]
+    receive({ kind: 'open-session', sessionId: 'pet-test' })
+    receive({ kind: 'quick-prompt', prompt: 'Hello' })
+    expect(open).toHaveBeenCalledExactlyOnceWith(sid('pet-test'))
+    expect(draft).toHaveBeenCalledExactlyOnceWith(undefined, { prompt: 'Hello', whenDraftExists: 'append' })
+    await plugin.dispose()
+    expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
   it('declares the services it drives', () => {
     expect(inject).toEqual(['contextMenus',
       'slots', 'sessions', 'workspaces', 'locale', 'remote', 'remote:directoryPicker', 'layout', 'shortcuts', 'remoteAccess',

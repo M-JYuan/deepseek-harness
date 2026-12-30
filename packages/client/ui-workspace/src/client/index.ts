@@ -171,6 +171,13 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     ctx, ctx.remote.directoryPicker, workspaces, sessions, viewInstance.actions, notify, config.recentViewLimit,
     requestProjectEdit,
   )
+  const pet = (globalThis as typeof globalThis & { dshDesktop?: { pet?: {
+    subscribe(listener: (action: { kind: 'open-session'; sessionId: string } | { kind: 'quick-prompt'; prompt: string }) => void): () => void
+  } } }).dshDesktop?.pet
+  if (pet) ctx.effect(() => pet.subscribe((action) => {
+    if (action.kind === 'open-session') uiWorkspace.openSession(action.sessionId as SessionId)
+    else uiWorkspace.startSession(undefined, { prompt: action.prompt, whenDraftExists: 'append' })
+  }), 'ui-workspace: desktop pet navigation')
   ctx.slots.provideRoot({
     hooks: { workspaces: workspaces.list },
     keyedHooks: {

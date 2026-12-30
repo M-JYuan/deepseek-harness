@@ -8,6 +8,8 @@ export interface DesktopTrayOptions {
   /** Windows multi-size ICO or Linux application PNG. */
   readonly iconPath: string
   readonly locale: () => DesktopLocale
+  /** Optional companion controls, including recovery from click-through. */
+  readonly petMenu?: () => Electron.MenuItemConstructorOptions[]
   /** Show and focus the primary window. */
   readonly open: () => void
   /** Request quit through the same confirmation as every other quit entry. */
@@ -34,6 +36,7 @@ export class DesktopTray {
     tray.setToolTip(messages.aboutProduct)
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: messages.openApplication, click: () => { this.options.open() } },
+      ...(this.options.petMenu?.() ?? []),
       { type: 'separator' },
       { label: messages.quitApplication, click: () => { this.options.quit() } },
     ]))

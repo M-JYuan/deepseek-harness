@@ -163,5 +163,8 @@ describe('installer preparation preserves application dependencies', () => {
     }, 'darwin', 'arm64')
     const packaged = new Set(config.files.filter((entry): entry is string => typeof entry === 'string'))
     for (const name of referenced) expect(packaged.has(`lib/${name}`)).toBe(true)
+    expect(packaged.has('lib/preload-pet.cjs')).toBe(true)
+    expect(packaged.has('lib/pet/**/*')).toBe(true)
+    expect(config.extraResources).toContainEqual(expect.objectContaining({ to: 'pets' }))
   })
 })

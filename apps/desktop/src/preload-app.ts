@@ -17,6 +17,18 @@ import { createSharedTextureClientExport } from './shared-texture/preload.ts'
 function createProductApi(): DshDesktopProductApi {
   return {
     protocolVersion: 1,
+    pet: {
+      subscribe(listener) {
+        const open = (_event: Electron.IpcRendererEvent, sessionId: string) => { listener({ kind: 'open-session', sessionId }) }
+        const draft = (_event: Electron.IpcRendererEvent, prompt: string) => { listener({ kind: 'quick-prompt', prompt }) }
+        ipcRenderer.on(DESKTOP_IPC.petNavigateSession, open)
+        ipcRenderer.on(DESKTOP_IPC.petQuickPrompt, draft)
+        return () => {
+          ipcRenderer.off(DESKTOP_IPC.petNavigateSession, open)
+          ipcRenderer.off(DESKTOP_IPC.petQuickPrompt, draft)
+        }
+      },
+    },
     fileActions: {
       save: request => ipcRenderer.invoke(DESKTOP_IPC.fileSave, request) as Promise<FileSaveResult>,
       readClipboardImage: url => ipcRenderer.invoke(DESKTOP_IPC.clipboardImageRead, url) as
