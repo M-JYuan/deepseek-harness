@@ -294,7 +294,28 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
               />
               <Button variant="ghost" size="sm" disabled={running} onClick={handleSelectAllVisible}>{t('collect.selectAll')}</Button>
               <Button variant="ghost" size="sm" disabled={running} onClick={handleSelectNone}>{t('collect.selectNone')}</Button>
-              <span className={css.paneHint}>{t('collect.selected', { count: props.localSelected.length, total: props.localConversations.length })}</span>
+            </div>
+            <div className={clsx(css.collectActionBar, props.localSelected.length > 0 && css.collectActionBarActive)} role="toolbar" aria-label={t('collect.actions')}>
+              <span className={clsx(css.collectSelectedBadge, props.localSelected.length > 0 && css.collectSelectedBadgeActive)}>
+                {t('collect.selected', { count: props.localSelected.length, total: props.localConversations.length })}
+              </span>
+              <Button variant="primary" size="sm" disabled={running || props.localSelected.length === 0} onClick={handleCollectSelected}>
+                {t('collect.start')}
+              </Button>
+              <Button variant="outline" size="sm" disabled={running} onClick={handleCollectAll}>
+                {t('collect.startAll')}
+              </Button>
+              <Button variant="outline" size="sm" disabled={running || props.localSelected.length === 0}
+                title={t('collect.exportHint', { dir: exportRoot })} onClick={handleExport}>
+                {t('collect.exportToDisk')}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={running || props.localSelected.length === 0} onClick={handleDelete}>
+                {t('collect.deleteFromArchive')}
+              </Button>
+              <label className={css.collectMediaToggle}>
+                <input type="checkbox" className={css.collectCheck} checked={props.withMedia} disabled={running} onChange={toggleMedia} />
+                <span className={css.paneHint}>{t('collect.withMedia')}</span>
+              </label>
             </div>
             <div className={css.collectList}>
               {visible.map(conv => (
@@ -315,25 +336,6 @@ export function CollectPanel(props: CollectPanelProps): ReactNode {
                 </label>
               ))}
             </div>
-            <div className={css.rowActions}>
-              <Button variant="primary" size="sm" disabled={running || props.localSelected.length === 0} onClick={handleCollectSelected}>
-                {t('collect.start')}
-              </Button>
-              <Button variant="outline" size="sm" disabled={running} onClick={handleCollectAll}>
-                {t('collect.startAll')}
-              </Button>
-              <Button variant="outline" size="sm" disabled={running || props.localSelected.length === 0}
-                title={t('collect.exportHint', { dir: exportRoot })} onClick={handleExport}>
-                {t('collect.exportToDisk')}
-              </Button>
-              <Button variant="ghost" size="sm" disabled={running || props.localSelected.length === 0} onClick={handleDelete}>
-                {t('collect.deleteFromArchive')}
-              </Button>
-            </div>
-            <label className={css.collectMediaToggle}>
-              <input type="checkbox" className={css.collectCheck} checked={props.withMedia} disabled={running} onChange={toggleMedia} />
-              <span className={css.paneHint}>{t('collect.withMedia')}</span>
-            </label>
           </>
         )}
       </section>

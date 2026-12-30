@@ -1055,3 +1055,41 @@
   padding: 4px 2px;
   cursor: pointer;
 }
+
+
+.collectActionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--wxchat-border);
+  border-radius: 10px;
+  background: var(--wxchat-surface-alt);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.collectActionBarActive {
+  border-color: var(--wxchat-accent);
+  background: color-mix(in srgb, var(--wxchat-accent) 8%, var(--wxchat-surface));
+}
+
+.collectSelectedBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--wxchat-text-secondary);
+  border: 1px solid var(--wxchat-border);
+  background: var(--wxchat-surface);
+  margin-right: 4px;
+}
+
+.collectSelectedBadgeActive {
+  color: var(--wxchat-accent-strong);
+  border-color: var(--wxchat-accent);
+  font-weight: 600;
+}
