@@ -1,4 +1,4 @@
-/** Real-time Three.js 3D pet canvas with raycast click-through, smooth 60fps running and external GLB support. */
+/** Real-time Three.js 3D pet canvas with raycast click-through, 0ms combo clicks, wheel spin/zoom, hug, sleep and GLB support. */
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -10,10 +10,13 @@ interface Canvas3DProps {
   state: PetRendererState
   bridge: PetWindowBridge
   mood: Mood
+  sleeping: boolean
   gesture: { kind: FoxGesture; at: number } | null
   panel: boolean
   tap(part: FoxBodyPart): void
   stroke(): void
+  play(kind: FoxGesture, silent?: boolean): void
+  wake(): void
   onFallback(): void
 }
 
@@ -140,19 +143,35 @@ export function Pet3DCanvas(props: Canvas3DProps) {
 
     // Separate pointer coordinates from Main's smooth walk velocity so DOM pointermove never stalls running!
     let pointerPos = { x: -1, y: -1 }
-    let walkState = { vx: 0, vy: 0, speed: 0, motion: 0, dragging: false }
+    let walkState: {
+      vx: number
+      vy: number
+      speed: number
+      motion: number
+      dragging: boolean
+      flinging: boolean
+      fetchPhase?: 'toss' | 'chase' | 'catch' | 'return'
+      toyX?: number
+      toyY?: number
+    } = { vx: 0, vy: 0, speed: 0, motion: 0, dragging: false, flinging: false }
     let movedAt = -Infinity
     let lastFrameAt = performance.now()
     let lastStroke = -Infinity
     let lastHover = -Infinity
-    let localHover: { kind: FoxGesture; at: number } | null = null
+    let localGesture: { kind: FoxGesture; at: number } | null = null
+    let inspectYawTarget = 0
+    let inspectYaw = 0
+    let lastInspectAt = -Infinity
     let entered = false
     let captured = false
     let stroked = 0
     let direction = 0
     let turns = 0
-    let pointer: { id: number; startX: number; startY: number; dragging: boolean; part: FoxBodyPart } | undefined
-    let click: ReturnType<typeof setTimeout> | undefined
+    let comboCount = 0
+    let lastClickAt = -Infinity
+    let focusTimer: ReturnType<typeof setTimeout> | undefined
+    let holdTimer: ReturnType<typeof setTimeout> | undefined
+    let pointer: { id: number; startX: number; startY: number; dragging: boolean; hugged: boolean; part: FoxBodyPart } | undefined
     let raf = 0
     let sizedW = 0
     let sizedH = 0
@@ -171,7 +190,6 @@ export function Pet3DCanvas(props: Canvas3DProps) {
       renderer.setSize(w, h, false)
       const aspect = w / h
       camera.aspect = aspect
-      // Keep the entire plush fox framed cleanly even in narrower Wayland aspect ratios.
       camera.position.z = aspect < 1 ? 5.15 / aspect : 5.15
       camera.updateProjectionMatrix()
     }
@@ -200,9 +218,13 @@ export function Pet3DCanvas(props: Canvas3DProps) {
         bridge.send({ kind: 'input', capture: shouldCapture })
         captured = shouldCapture
       }
-      if (over && !entered && !pointer && walkState.speed < 0.08 && now - lastHover > 3200) {
-        localHover = { kind: 'hover', at: now }
-        lastHover = now
+      if (over && !entered && !pointer && walkState.speed < 0.08) {
+        if (next.sleeping) {
+          next.wake()
+        } else if (now - lastHover > 3200) {
+          localGesture = { kind: 'hover', at: now }
+          lastHover = now
+        }
       }
       entered = over
       if (!over) { turns = stroked = direction = 0 }
@@ -228,8 +250,29 @@ export function Pet3DCanvas(props: Canvas3DProps) {
     }
 
     const onCursor = (next: PetCursor) => {
+      const prevFlinging = walkState.flinging
+      const prevDragging = walkState.dragging
+      const prevFetch = walkState.fetchPhase
       walkState = {
-        vx: next.vx, vy: next.vy, speed: next.speed, motion: next.motion, dragging: Boolean(next.dragging),
+        vx: next.vx, vy: next.vy, speed: next.speed, motion: next.motion,
+        dragging: Boolean(next.dragging), flinging: Boolean(next.flinging),
+        ...(next.fetchPhase ? { fetchPhase: next.fetchPhase } : {}),
+        ...(next.toyX !== undefined ? { toyX: next.toyX } : {}),
+        ...(next.toyY !== undefined ? { toyY: next.toyY } : {}),
+      }
+      if (walkState.speed > 0.1 || walkState.dragging || walkState.flinging || walkState.fetchPhase) {
+        inspectYawTarget = 0
+        if (latest.current.sleeping) latest.current.wake()
+      }
+      // Crisp Q-elastic landing bounce when a fling glide or drag settles!
+      if (prevFlinging && !walkState.flinging) {
+        latest.current.play('land')
+      } else if (prevDragging && !walkState.dragging && !walkState.flinging) {
+        localGesture = { kind: 'land', at: performance.now() }
+      }
+      // Joyful celebration when she trots back with the fetched toy!
+      if (prevFetch === 'return' && !walkState.fetchPhase) {
+        latest.current.play('fetchCatch')
       }
       handlePointerPosition(next.x, next.y, performance.now())
     }
@@ -244,35 +287,91 @@ export function Pet3DCanvas(props: Canvas3DProps) {
       if (!pointer.dragging) {
         const dist = Math.hypot(event.screenX - pointer.startX, event.screenY - pointer.startY)
         if (dist < 5) return
+        clearTimeout(holdTimer)
+        holdTimer = undefined
         pointer.dragging = true
         node.dataset.drag = 'true'
+        if (latest.current.sleeping) latest.current.wake()
         bridge.send({ kind: 'dragStart' })
       }
     }
 
     const down = (event: PointerEvent) => {
-      if (event.button !== 0 || pointer) return
+      if (pointer) return
       const part = hitTest(event.clientX, event.clientY)
       if (!part) return
+      // Middle-click tosses a 3D toy for the fox to chase and fetch!
+      if (event.button === 1) {
+        event.preventDefault()
+        if (latest.current.sleeping) latest.current.wake()
+        bridge.send({ kind: 'fetch' })
+        return
+      }
+      if (event.button !== 0) return
       node.setPointerCapture(event.pointerId)
-      pointer = { id: event.pointerId, startX: event.screenX, startY: event.screenY, dragging: false, part }
+      pointer = { id: event.pointerId, startX: event.screenX, startY: event.screenY, dragging: false, hugged: false, part }
+      // Long-press (>= 420ms without dragging) triggers affectionate "lift me up / hug" cuddle!
+      clearTimeout(holdTimer)
+      holdTimer = setTimeout(() => {
+        if (!pointer || pointer.dragging) return
+        pointer.hugged = true
+        latest.current.play('hug')
+      }, 420)
     }
 
     const up = (event: PointerEvent) => {
       if (!pointer || pointer.id !== event.pointerId) return
-      const { dragging, part } = pointer
+      clearTimeout(holdTimer)
+      holdTimer = undefined
+      const { dragging, hugged, part } = pointer
       pointer = undefined
       delete node.dataset.drag
       if (dragging) {
         bridge.send({ kind: 'savePosition' })
-      } else if (event.type === 'pointerup') {
-        if (click) {
-          clearTimeout(click)
-          click = undefined
+        return
+      }
+      if (hugged || event.type !== 'pointerup') return
+      if (event.altKey) {
+        if (latest.current.sleeping) latest.current.wake()
+        bridge.send({ kind: 'fetch' })
+        return
+      }
+      // Zero-latency click response + combo easter eggs (double-click focuses workspace, 3x spins 360°, 5x gets shy/dizzy!).
+      const now = performance.now()
+      comboCount = now - lastClickAt < 650 ? comboCount + 1 : 1
+      lastClickAt = now
+      clearTimeout(focusTimer)
+      focusTimer = undefined
+      if (comboCount === 1) {
+        latest.current.tap(part)
+      } else if (comboCount === 2) {
+        localGesture = { kind: 'poke', at: now }
+        focusTimer = setTimeout(() => {
+          focusTimer = undefined
+          comboCount = 0
           bridge.send({ kind: 'focus' })
-        } else {
-          click = setTimeout(() => { click = undefined; latest.current.tap(part) }, 260)
+        }, 260)
+      } else if (comboCount === 3 || comboCount === 4) {
+        latest.current.play('spin')
+      } else {
+        latest.current.play('dizzy')
+      }
+    }
+
+    const wheel = (event: WheelEvent) => {
+      if (latest.current.panel || !hitTest(event.clientX, event.clientY)) return
+      event.preventDefault()
+      if (latest.current.sleeping) latest.current.wake()
+      if (event.ctrlKey || event.metaKey) {
+        const step = event.deltaY < 0 ? 12 : -12
+        const nextSize = Math.max(64, Math.min(240, latest.current.state.options.size + step))
+        if (nextSize !== latest.current.state.options.size) {
+          bridge.send({ kind: 'configure', patch: { size: nextSize } })
         }
+      } else {
+        // Free 360° 3D turntable rotation to admire ears, lavender flower, paw pads and fluffy tail!
+        inspectYawTarget += (event.deltaY > 0 ? 1 : -1) * 0.44
+        lastInspectAt = performance.now()
       }
     }
 
@@ -288,6 +387,7 @@ export function Pet3DCanvas(props: Canvas3DProps) {
 
     node.addEventListener('pointerdown', down)
     window.addEventListener('pointermove', localMove)
+    node.addEventListener('wheel', wheel, { passive: false })
     node.addEventListener('contextmenu', context)
     node.addEventListener('webglcontextlost', onContextLost)
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) node.addEventListener(name, up)
@@ -300,24 +400,43 @@ export function Pet3DCanvas(props: Canvas3DProps) {
       lastFrameAt = now
       syncViewport()
 
-      const { mood, state: current, gesture } = latest.current
-      const gazeActive = current.options.gaze && now - movedAt < 3800
+      const { mood, state: current, gesture, sleeping } = latest.current
+      if (inspectYawTarget !== 0 && now - lastInspectAt > 3600) {
+        // Gently unwind turntable rotation back to nearest forward orientation.
+        inspectYawTarget = Math.round(inspectYawTarget / (Math.PI * 2)) * Math.PI * 2
+        if (Math.abs(inspectYaw - inspectYawTarget) < 0.02) inspectYaw = inspectYawTarget = 0
+      }
+      inspectYaw += (inspectYawTarget - inspectYaw) * (1 - Math.exp(-9 * dt))
+
+      const gazeActive = current.options.gaze && !sleeping && now - movedAt < 3800
       const gazeX = gazeActive ? Math.max(-1, Math.min(1, (pointerPos.x - current.layout.x) / Math.max(70, current.options.size))) : 0
       const gazeY = gazeActive ? Math.max(-1, Math.min(1, (pointerPos.y - current.layout.y) / Math.max(70, current.options.size))) : 0
-      const activeGesture = gesture ?? localHover
+      const activeGesture = gesture && localGesture
+        ? (gesture.at >= localGesture.at ? gesture : localGesture)
+        : (gesture ?? localGesture)
       const isDragging = Boolean(pointer?.dragging || walkState.dragging)
-      const running = !isDragging && walkState.speed > 0.08
+      const isFlinging = walkState.flinging
+      const running = !isDragging && !isFlinging && walkState.speed > 0.08
       node.dataset.running = running ? 'true' : 'false'
-      node.dataset.pose = isDragging ? 'drag' : running ? (walkState.vx < 0 ? 'run-left' : 'run-right') : mood
+      node.dataset.sleeping = sleeping ? 'true' : 'false'
+      node.dataset.gesture = activeGesture?.kind ?? ''
+      node.dataset.pose = isDragging ? 'drag' : isFlinging ? 'fling' : sleeping ? 'sleep'
+        : running ? (walkState.vx < 0 ? 'run-left' : 'run-right') : mood
 
       if (rig) {
         rig.update({
-          mood, vx: walkState.vx, vy: walkState.vy, speed: walkState.speed, dragging: isDragging,
+          mood, vx: walkState.vx, vy: walkState.vy, speed: walkState.speed,
+          dragging: isDragging, flinging: isFlinging, sleeping, inspectYaw,
+          ...(walkState.fetchPhase ? { fetchPhase: walkState.fetchPhase } : {}),
+          ...(walkState.toyX !== undefined ? { toyX: walkState.toyX } : {}),
+          ...(walkState.toyY !== undefined ? { toyY: walkState.toyY } : {}),
           gazeX, gazeY, gazeActive, gesture: activeGesture, now,
         }, dt)
       } else if (glbRoot) {
         glbMixer?.update(dt)
-        const targetYaw = running ? Math.max(-0.85, Math.min(0.85, Math.atan2(walkState.vx, 120))) : (gazeActive ? gazeX * 0.35 : 0)
+        const targetYaw = running
+          ? Math.max(-0.85, Math.min(0.85, Math.atan2(walkState.vx, 120)))
+          : inspectYaw + (gazeActive ? gazeX * 0.35 : 0)
         glbYaw += (targetYaw - glbYaw) * (1 - Math.exp(-10 * dt))
         if (running) glbPhase += dt * (9 + walkState.speed * 8)
         glbRoot.rotation.y = glbYaw
@@ -332,11 +451,13 @@ export function Pet3DCanvas(props: Canvas3DProps) {
 
     return () => {
       alive = false
-      clearTimeout(click)
+      clearTimeout(focusTimer)
+      clearTimeout(holdTimer)
       cancelAnimationFrame(raf)
       unsubscribe()
       node.removeEventListener('pointerdown', down)
       window.removeEventListener('pointermove', localMove)
+      node.removeEventListener('wheel', wheel)
       node.removeEventListener('contextmenu', context)
       node.removeEventListener('webglcontextlost', onContextLost)
       for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) node.removeEventListener(name, up)

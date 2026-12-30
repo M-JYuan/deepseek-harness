@@ -6,7 +6,9 @@ import type { Mood } from '../../pet-engine.ts'
 export type FoxBodyPart = 'head' | 'ear' | 'belly' | 'tail' | 'limb'
 
 /** Local transient animation gesture triggered by pointer or menu actions. */
-export type FoxGesture = 'hover' | 'poke' | 'pokeEar' | 'pokeBelly' | 'pokeTail' | 'stroke' | 'berry'
+export type FoxGesture =
+  | 'hover' | 'poke' | 'pokeEar' | 'pokeBelly' | 'pokeTail' | 'stroke' | 'berry'
+  | 'spin' | 'dizzy' | 'dance' | 'charm' | 'hug' | 'land' | 'wake' | 'fetchToss' | 'fetchCatch'
 
 /** Per-frame input driving the articulated 3D plush fox. */
 export interface FoxAnimInput {
@@ -15,6 +17,12 @@ export interface FoxAnimInput {
   vy: number
   speed: number
   dragging: boolean
+  flinging: boolean
+  sleeping: boolean
+  inspectYaw: number
+  fetchPhase?: 'toss' | 'chase' | 'catch' | 'return'
+  toyX?: number
+  toyY?: number
   gazeX: number
   gazeY: number
   gazeActive: boolean
@@ -189,6 +197,21 @@ function createPetalGeometry(): THREE.BufferGeometry {
   return geo
 }
 
+/** Create a plump 3D beveled heart for the charm / send-love pose. */
+function createHeartGeometry(): THREE.BufferGeometry {
+  const s = new THREE.Shape()
+  s.moveTo(0, -0.1)
+  s.bezierCurveTo(0.02, -0.07, 0.16, 0.02, 0.16, 0.1)
+  s.bezierCurveTo(0.16, 0.18, 0.05, 0.2, 0, 0.12)
+  s.bezierCurveTo(-0.05, 0.2, -0.16, 0.18, -0.16, 0.1)
+  s.bezierCurveTo(-0.16, 0.02, -0.02, -0.07, 0, -0.1)
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 0.06, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.024, bevelSegments: 4, curveSegments: 14,
+  })
+  geo.center()
+  return geo
+}
+
 /**
  * Build the complete articulated 3D plush pink fox and its procedural animation driver.
  * @returns Rig root group, raycast hit meshes, per-frame updater and GPU disposal hook.
@@ -308,6 +331,7 @@ export function createFox3DModel(): Fox3DRig {
   const eyelidL = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.104, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55)), creamFur)
   const eyelidR = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.104, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55)), creamFur)
   const happyEyes = new THREE.Group()
+  const sleepEyes = new THREE.Group()
   const happyArcGeo = trackGeo(new THREE.TorusGeometry(0.082, 0.017, 8, 18, Math.PI * 0.85))
   const eyeBallGeo = trackGeo(new THREE.SphereGeometry(0.095, 22, 18))
   const rimGeo = trackGeo(new THREE.TorusGeometry(0.092, 0.012, 8, 20))
@@ -341,9 +365,16 @@ export function createFox3DModel(): Fox3DRig {
     arc.rotation.z = Math.PI * 0.08
     arc.rotation.y = side * 0.16
     happyEyes.add(arc)
+
+    const sleepArc = new THREE.Mesh(happyArcGeo, stitchMat)
+    sleepArc.position.set(side * 0.215, 0.035, 0.565)
+    sleepArc.rotation.z = Math.PI * 1.08
+    sleepArc.rotation.y = side * 0.16
+    sleepEyes.add(sleepArc)
   }
   happyEyes.visible = false
-  head.add(happyEyes)
+  sleepEyes.visible = false
+  head.add(happyEyes, sleepEyes)
 
   // Soft rosy blushes floating cleanly on the outer cheeks without z-clipping.
   const blushGeo = trackGeo(new THREE.SphereGeometry(0.078, 16, 12))
@@ -528,6 +559,50 @@ export function createFox3DModel(): Fox3DRig {
   berry.visible = false
   root.add(berry)
 
+  // 3D glowing pink heart prop for charm / send-love trick.
+  const loveHeart = new THREE.Mesh(
+    trackGeo(createHeartGeometry()),
+    trackMat(new THREE.MeshPhysicalMaterial({
+      color: 0xff5489, emissive: 0xd82864, emissiveIntensity: 0.28, roughness: 0.3, clearcoat: 0.7,
+    })),
+  )
+  loveHeart.visible = false
+  root.add(loveHeart)
+
+  // 3D spinning golden stars above head for dizzy combo reaction.
+  const dizzyGroup = new THREE.Group()
+  const dizzyStarGeo = trackGeo(new THREE.OctahedronGeometry(0.068, 0))
+  const dizzyStarMat = trackMat(new THREE.MeshStandardMaterial({
+    color: 0xffd54f, emissive: 0xf59e0b, emissiveIntensity: 0.5, roughness: 0.25,
+  }))
+  const dizzyStars: THREE.Mesh[] = []
+  for (let i = 0; i < 4; i++) {
+    const s = new THREE.Mesh(dizzyStarGeo, dizzyStarMat)
+    dizzyGroup.add(s)
+    dizzyStars.push(s)
+  }
+  dizzyGroup.visible = false
+  root.add(dizzyGroup)
+
+  // 3D bouncy plush toy ball for toss-and-fetch quests!
+  const toyBall = new THREE.Group()
+  const ballCore = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.145, 20, 16)),
+    trackMat(new THREE.MeshPhysicalMaterial({ color: 0xff7ca8, roughness: 0.38, clearcoat: 0.55 })),
+  )
+  const ballBand = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.142, 0.028, 10, 24)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xfff3b0, roughness: 0.45 })),
+  )
+  const ballDot = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.05, 12, 10)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x7be0c3, roughness: 0.4 })),
+  )
+  ballDot.position.z = 0.13
+  toyBall.add(ballCore, ballBand, ballDot)
+  toyBall.visible = false
+  root.add(toyBall)
+
   // 3D status accents (working sparkles, blocked alert orb, done halo, error sweat drop).
   const workingGroup = new THREE.Group()
   const sparkGeo = trackGeo(new THREE.OctahedronGeometry(0.075, 0))
@@ -584,20 +659,40 @@ export function createFox3DModel(): Fox3DRig {
   let earTwitch = 0
   let twitchSide = 1
   let blushAlpha = 0.22
+  let sleepBlend = 0
+
+  function gestureDuration(kind: FoxGesture): number {
+    switch (kind) {
+      case 'dance': return 3.2
+      case 'charm': return 2.1
+      case 'dizzy': return 1.85
+      case 'berry': return 1.55
+      case 'stroke': return 1.45
+      case 'hug': return 1.5
+      case 'spin': return 1.15
+      case 'fetchToss': return 1.35
+      case 'fetchCatch': return 1.35
+      case 'wake': return 0.72
+      case 'land': return 0.58
+      default: return 0.82
+    }
+  }
 
   function update(input: FoxAnimInput, rawDt: number): void {
     const dt = clamp(rawDt, 0.001, 0.05)
     time += dt
 
     const speed = clamp(input.speed, 0, 1)
-    const isRunning = !input.dragging && speed > 0.04
+    const airborne = input.dragging || input.flinging
+    const isRunning = !airborne && speed > 0.04
     runBlend = damp(runBlend, isRunning ? clamp(speed * 1.18, 0.25, 1) : 0, 11, dt)
+    sleepBlend = damp(sleepBlend, input.sleeping && !airborne && !isRunning ? 1 : 0, 5, dt)
 
     // Gesture progress (0..1 over duration, -1 when inactive).
     let gKind: FoxGesture | null = null
     let gT = -1
     if (input.gesture) {
-      const dur = input.gesture.kind === 'berry' ? 1.55 : input.gesture.kind === 'stroke' ? 1.45 : 0.85
+      const dur = gestureDuration(input.gesture.kind)
       const elapsed = (input.now - input.gesture.at) / 1000
       if (elapsed >= 0 && elapsed < dur) {
         gKind = input.gesture.kind
@@ -611,7 +706,7 @@ export function createFox3DModel(): Fox3DRig {
     }
 
     // Natural eye blinking & occasional cute ear twitch.
-    if (time >= nextBlink && blinkProgress <= 0) {
+    if (!input.sleeping && time >= nextBlink && blinkProgress <= 0) {
       blinkProgress = 0.001
       nextBlink = time + 2.4 + Math.random() * 3.2
     }
@@ -619,7 +714,7 @@ export function createFox3DModel(): Fox3DRig {
       blinkProgress += dt / 0.16
       if (blinkProgress >= 1) blinkProgress = 0
     }
-    if (time >= nextEarTwitch && earTwitch <= 0) {
+    if (!input.sleeping && time >= nextEarTwitch && earTwitch <= 0) {
       earTwitch = 0.001
       twitchSide = Math.random() < 0.5 ? -1 : 1
       nextEarTwitch = time + 4.5 + Math.random() * 5
@@ -630,24 +725,24 @@ export function createFox3DModel(): Fox3DRig {
     }
 
     // Compute target 3D body facing, lean, roll and bounce.
-    let targetYaw = 0
+    let targetYaw = input.inspectYaw
     let targetLeanX = 0
     let targetRollZ = 0
     let hopY = 0
     let squashY = 1
     let squashXZ = 1
 
-    if (input.dragging) {
-      // Plush dangle pendulum physics driven by real drag velocity!
-      const swayTarget = clamp(-input.vx / 480, -0.42, 0.42)
-      const pitchTarget = clamp(input.vy / 620, -0.25, 0.3)
+    if (input.dragging || input.flinging) {
+      // Plush dangle pendulum / airborne fling physics driven by real velocity!
+      const swayTarget = clamp(-input.vx / (input.flinging ? 360 : 480), -0.52, 0.52)
+      const pitchTarget = clamp(input.vy / (input.flinging ? 480 : 620), -0.32, 0.36)
       dragSwayZ = damp(dragSwayZ, swayTarget, 12, dt)
       dragPitchX = damp(dragPitchX, pitchTarget, 12, dt)
-      targetRollZ = dragSwayZ + Math.sin(time * 9) * 0.05
-      targetLeanX = -0.14 + dragPitchX
-      targetYaw = clamp(input.vx / 620, -0.35, 0.35)
-      hopY = 0.16 + Math.sin(time * 8) * 0.025
-      squashY = 1.05
+      targetRollZ = dragSwayZ + Math.sin(time * (input.flinging ? 14 : 9)) * 0.06
+      targetLeanX = (input.flinging ? 0.14 : -0.14) + dragPitchX
+      targetYaw = clamp(input.vx / 520, -0.55, 0.55)
+      hopY = (input.flinging ? 0.22 : 0.16) + Math.sin(time * 8) * 0.025
+      squashY = input.flinging ? 1.07 : 1.05
       squashXZ = 0.96
     } else {
       dragSwayZ = damp(dragSwayZ, 0, 10, dt)
@@ -664,6 +759,14 @@ export function createFox3DModel(): Fox3DRig {
         const impact = 1 - strideHop
         squashY = 1 + (strideHop * 0.065 - impact * 0.055) * runBlend
         squashXZ = 1 / Math.sqrt(squashY)
+      } else if (sleepBlend > 0.05) {
+        // Cozy settled nap with slow deep breathing.
+        const slowBreath = Math.sin(time * 1.35)
+        hopY = -0.14 * sleepBlend + slowBreath * 0.015
+        targetLeanX = 0.16 * sleepBlend
+        targetRollZ = 0.1 * sleepBlend
+        squashY = 1 - 0.07 * sleepBlend + slowBreath * 0.024
+        squashXZ = 1 + 0.05 * sleepBlend - slowBreath * 0.012
       } else {
         // Idle gentle breathing + subtle mood body motion.
         const breath = Math.sin(time * 2.4)
@@ -686,9 +789,10 @@ export function createFox3DModel(): Fox3DRig {
       }
     }
 
-    // Layer transient gesture bounce/wiggle cleanly on top.
+    // Layer transient gesture bounce, spin, dance, hug, land, wake & fetch catch cleanly on top.
     let happy = false
-    let targetBlush = 0.22
+    let spinExtraYaw = 0
+    let targetBlush = sleepBlend > 0.3 ? 0.3 : 0.22
     if (gKind && gT >= 0) {
       const env = Math.sin(gT * Math.PI)
       if (gKind === 'stroke') {
@@ -706,6 +810,58 @@ export function createFox3DModel(): Fox3DRig {
           squashY *= 1 + munch
           squashXZ = 1 / Math.sqrt(squashY)
         }
+      } else if (gKind === 'spin') {
+        happy = true
+        targetBlush = 0.58
+        const ease = gT < 0.5 ? 2 * gT * gT : 1 - Math.pow(-2 * gT + 2, 2) / 2
+        spinExtraYaw = ease * Math.PI * 2
+        hopY += Math.sin(gT * Math.PI) * 0.24
+        squashY *= 1 + Math.sin(gT * Math.PI) * 0.07
+        squashXZ = 1 / Math.sqrt(squashY)
+      } else if (gKind === 'dizzy') {
+        targetBlush = 0.68
+        targetRollZ += Math.sin(gT * Math.PI * 6) * 0.22 * env
+        targetLeanX += Math.cos(gT * Math.PI * 4) * 0.1 * env
+        squashY *= 1 - env * 0.06
+        squashXZ = 1 / Math.sqrt(squashY)
+      } else if (gKind === 'dance') {
+        happy = true
+        targetBlush = 0.55
+        const beat = gT * Math.PI * 10
+        hopY += Math.abs(Math.sin(beat)) * 0.14 * env
+        targetRollZ += Math.sin(beat * 0.5) * 0.2 * env
+        targetYaw += Math.sin(beat * 0.5) * 0.32 * env
+        squashY *= 1 + (Math.abs(Math.sin(beat)) - 0.4) * 0.09 * env
+        squashXZ = 1 / Math.sqrt(squashY)
+      } else if (gKind === 'charm') {
+        happy = true
+        targetBlush = 0.66
+        hopY += Math.sin(gT * Math.PI) * 0.08
+        targetRollZ += 0.14 * env
+        squashY *= 1 - env * 0.04
+        squashXZ = 1 / Math.sqrt(squashY)
+      } else if (gKind === 'hug') {
+        happy = true
+        targetBlush = 0.64
+        hopY += 0.22 * env + Math.sin(gT * Math.PI * 5) * 0.03 * env
+        targetRollZ += Math.sin(gT * Math.PI * 4) * 0.12 * env
+        squashY *= 1 + 0.06 * env
+        squashXZ = 1 / Math.sqrt(squashY)
+      } else if (gKind === 'land') {
+        // Crisp Q-elastic squishy landing rebound!
+        const rebound = Math.exp(-gT * 5.2) * Math.sin(gT * Math.PI * 3.5)
+        squashY *= 1 - 0.24 * Math.exp(-gT * 6) + rebound * 0.14
+        squashXZ = 1 / Math.sqrt(clamp(squashY, 0.72, 1.28))
+        hopY += Math.max(0, rebound) * 0.09
+      } else if (gKind === 'wake') {
+        targetBlush = 0.44
+        hopY += Math.sin(clamp(gT * 1.5, 0, 1) * Math.PI) * 0.2
+        targetRollZ += Math.sin(gT * Math.PI * 5) * 0.12 * env
+      } else if (gKind === 'fetchCatch' || gKind === 'fetchToss') {
+        happy = gKind === 'fetchCatch'
+        targetBlush = 0.56
+        hopY += Math.sin(gT * Math.PI) * 0.22
+        if (gKind === 'fetchCatch') spinExtraYaw = Math.sin(gT * Math.PI) * 0.45
       } else if (gKind === 'pokeBelly') {
         happy = true
         targetBlush = 0.55
@@ -733,24 +889,33 @@ export function createFox3DModel(): Fox3DRig {
       }
     }
 
+    if (input.fetchPhase === 'catch') {
+      happy = true
+      targetBlush = 0.58
+      hopY += Math.abs(Math.sin(time * 12)) * 0.16
+    }
+
     bodyYaw = damp(bodyYaw, targetYaw, 10, dt)
     bodyLeanX = damp(bodyLeanX, targetLeanX, 11, dt)
     bodyRollZ = damp(bodyRollZ, targetRollZ, 11, dt)
 
     body.position.y = -0.26 + hopY
-    body.rotation.set(bodyLeanX, bodyYaw, bodyRollZ)
+    body.rotation.set(bodyLeanX, bodyYaw + spinExtraYaw, bodyRollZ)
     body.scale.set(squashXZ, squashY, squashXZ)
 
     // Ground shadow responds softly to height.
-    const shadowScale = clamp(1 - hopY * 0.9, 0.55, 1.08)
+    const shadowScale = clamp(1 - hopY * 0.9, 0.55, 1.12)
     shadow.scale.set(shadowScale, shadowScale, 1)
-    ;(shadow.material as THREE.MeshBasicMaterial).opacity = input.dragging ? 0.3 : clamp(0.95 - hopY * 1.4, 0.35, 0.95)
+    ;(shadow.material as THREE.MeshBasicMaterial).opacity = airborne ? 0.28 : clamp(0.95 - hopY * 1.4, 0.35, 0.95)
 
     // Head 3D gaze & expression.
     let targetHeadYaw = 0
     let targetHeadPitch = 0
     let targetHeadRoll = Math.sin(time * 1.6) * 0.03
-    if (input.gazeActive && !input.dragging) {
+    if (sleepBlend > 0.3) {
+      targetHeadPitch = 0.24 * sleepBlend + Math.sin(time * 1.35) * 0.04
+      targetHeadRoll = 0.14 * sleepBlend
+    } else if (input.gazeActive && !airborne && Math.abs(input.inspectYaw) < 0.25) {
       const gazeWeight = runBlend > 0.2 ? 0.45 : 1
       targetHeadYaw = clamp(input.gazeX * 0.38, -0.44, 0.44) * gazeWeight
       targetHeadPitch = clamp(input.gazeY * 0.26, -0.26, 0.3) * gazeWeight
@@ -763,6 +928,14 @@ export function createFox3DModel(): Fox3DRig {
     if (gKind === 'stroke' && gT >= 0) {
       targetHeadPitch += 0.14 * Math.sin(gT * Math.PI)
       targetHeadRoll += 0.2 * Math.sin(gT * Math.PI * 2)
+    } else if (gKind === 'dizzy' && gT >= 0) {
+      targetHeadYaw += Math.sin(gT * Math.PI * 8) * 0.28
+      targetHeadRoll += Math.cos(gT * Math.PI * 6) * 0.22
+    } else if (gKind === 'charm' && gT >= 0) {
+      targetHeadRoll += 0.22 * Math.sin(gT * Math.PI)
+      targetHeadPitch += 0.08 * Math.sin(gT * Math.PI)
+    } else if (gKind === 'dance' && gT >= 0) {
+      targetHeadRoll += Math.sin(gT * Math.PI * 5) * 0.2
     } else if (gKind === 'pokeTail' && gT >= 0) {
       targetHeadYaw += -0.35 * Math.sin(gT * Math.PI)
     } else if (gKind === 'berry' && gT >= 0 && gT < 0.45) {
@@ -777,12 +950,14 @@ export function createFox3DModel(): Fox3DRig {
     headRoll = damp(headRoll, targetHeadRoll, 10, dt)
     head.rotation.set(headPitch, headYaw, headRoll)
 
-    // Eyeballs track pointer subtly, eyelids blink smoothly, happy ^ ^ eyes appear on love gestures.
-    const showHappy = happy || (input.mood === 'review' && Math.sin(time * 2.5) > 0.35)
-    eyePivotL.visible = !showHappy
-    eyePivotR.visible = !showHappy
+    // Eyeballs track pointer subtly, eyelids blink smoothly, happy ^ ^ eyes on love gestures, u u eyes when sleeping!
+    const showSleep = sleepBlend > 0.45 && !happy
+    const showHappy = !showSleep && (happy || (input.mood === 'review' && Math.sin(time * 2.5) > 0.35))
+    eyePivotL.visible = !showHappy && !showSleep
+    eyePivotR.visible = !showHappy && !showSleep
     happyEyes.visible = showHappy
-    if (!showHappy) {
+    sleepEyes.visible = showSleep
+    if (eyePivotL.visible) {
       const lookX = input.gazeActive ? clamp(input.gazeX * 0.14, -0.16, 0.16) : 0
       const lookY = input.gazeActive ? clamp(input.gazeY * 0.11, -0.12, 0.12) : 0
       eyePivotL.rotation.set(lookY, -0.16 + lookX, 0)
@@ -795,47 +970,95 @@ export function createFox3DModel(): Fox3DRig {
     blushAlpha = damp(blushAlpha, targetBlush, 8, dt)
     blushMat.opacity = blushAlpha
 
-    // Ears bounce with stride, droop softly on error, twitch playfully on idle/ear-poke.
+    // Ears bounce with stride/dance, relax during nap, perk up on wake, twitch playfully on idle/ear-poke.
     const earBounce = Math.cos(runPhase * 2) * 0.12 * runBlend
-    const earBack = -0.22 * runBlend + (input.mood === 'error' ? 0.25 : 0)
+      + (gKind === 'dance' && gT >= 0 ? Math.sin(gT * Math.PI * 10) * 0.14 : 0)
+    const earBack = -0.22 * runBlend + (input.mood === 'error' ? 0.25 : 0) + sleepBlend * 0.2
+    const earRelaxZ = sleepBlend * 0.18 - (gKind === 'wake' && gT >= 0 ? Math.sin(gT * Math.PI) * 0.22 : 0)
     const twitchWave = earTwitch > 0 ? Math.sin(earTwitch * Math.PI * 2) * 0.18 : 0
     const pokeEarWave = gKind === 'pokeEar' && gT >= 0 ? Math.sin(gT * Math.PI * 5) * 0.24 : 0
     leftEar.rotation.set(
       0.08 + earBack,
       0.18,
-      0.36 + earBounce + (twitchSide < 0 ? twitchWave : 0) + pokeEarWave,
+      0.36 + earBounce + earRelaxZ + (twitchSide < 0 ? twitchWave : 0) + pokeEarWave,
     )
     rightEar.rotation.set(
       0.08 + earBack,
       -0.18,
-      -0.36 - earBounce + (twitchSide > 0 ? twitchWave : 0) - pokeEarWave * 0.6,
+      -0.36 - earBounce - earRelaxZ + (twitchSide > 0 ? twitchWave : 0) - pokeEarWave * 0.6,
     )
 
-    // Arms & legs: vigorous opposite-phase 3D running cycle, kicking during drag, waving/clapping on gestures!
+    // Arms & legs: running stride, airborne/hug kicking, dance waves, shy face-cover, charm heart, toy carry!
     const stride = Math.sin(runPhase)
-    if (input.dragging) {
-      const kick = Math.sin(time * 16)
-      leftArm.rotation.set(-0.3, 0, -0.42 + kick * 0.16)
-      rightArm.rotation.set(-0.3, 0, 0.42 - kick * 0.16)
-      leftLeg.rotation.set(kick * 0.52, 0, -0.1)
-      rightLeg.rotation.set(-kick * 0.52, 0, 0.1)
+    const carryingToy = input.fetchPhase === 'catch' || input.fetchPhase === 'return'
+    if (airborne || (gKind === 'hug' && gT >= 0)) {
+      const kick = Math.sin(time * (input.flinging ? 20 : 15))
+      leftArm.rotation.set(-0.32, 0, -0.45 + kick * 0.16)
+      rightArm.rotation.set(-0.32, 0, 0.45 - kick * 0.16)
+      leftLeg.rotation.set(kick * 0.54, 0, -0.1)
+      rightLeg.rotation.set(-kick * 0.54, 0, 0.1)
     } else if (runBlend > 0.03) {
-      // Opposite-phase running stride for arms and legs!
+      // Opposite-phase running stride (arms hold the plush toy out front while returning fetch!).
       leftLeg.rotation.set(stride * 0.84 * runBlend, 0, -0.05 * runBlend)
       rightLeg.rotation.set(-stride * 0.84 * runBlend, 0, 0.05 * runBlend)
-      leftArm.rotation.set(-stride * 0.72 * runBlend, 0, 0.15 * runBlend)
-      rightArm.rotation.set(stride * 0.72 * runBlend, 0, -0.15 * runBlend)
+      if (carryingToy) {
+        leftArm.rotation.set(-0.78, 0, -0.3)
+        rightArm.rotation.set(-0.78, 0, 0.3)
+      } else {
+        leftArm.rotation.set(-stride * 0.72 * runBlend, 0, 0.15 * runBlend)
+        rightArm.rotation.set(stride * 0.72 * runBlend, 0, -0.15 * runBlend)
+      }
     } else {
       let armLX = 0
       let armRX = 0
       let armLZ = Math.sin(time * 2.4) * 0.05
       let armRZ = -Math.sin(time * 2.4) * 0.05
-      if (input.mood === 'working') {
+      let legLX = 0
+      let legRX = 0
+      if (carryingToy) {
+        armLX = -0.82
+        armRX = -0.82
+        armLZ = -0.32
+        armRZ = 0.32
+      } else if (sleepBlend > 0.3) {
+        armLX = -0.25 * sleepBlend
+        armRX = -0.25 * sleepBlend
+        armLZ = 0.25 * sleepBlend
+        armRZ = -0.25 * sleepBlend
+        legLX = -0.22 * sleepBlend
+        legRX = -0.22 * sleepBlend
+      } else if (input.mood === 'working') {
         armLX = -0.5 + Math.sin(time * 11) * 0.18
         armRX = -0.5 - Math.sin(time * 11) * 0.18
       } else if (input.mood === 'blocked') {
         armLZ = -0.45 + Math.sin(time * 8) * 0.16
         armRZ = 0.45 - Math.sin(time * 8) * 0.16
+      } else if (gKind === 'dance' && gT >= 0) {
+        const beat = gT * Math.PI * 10
+        const env = Math.sin(gT * Math.PI)
+        armLX = -0.45 * env
+        armRX = -0.45 * env
+        armLZ = (-0.52 + Math.sin(beat) * 0.42) * env
+        armRZ = (0.52 + Math.sin(beat) * 0.42) * env
+        legLX = Math.sin(beat) * 0.36 * env
+        legRX = -Math.sin(beat) * 0.36 * env
+      } else if (gKind === 'charm' && gT >= 0) {
+        const env = Math.sin(gT * Math.PI)
+        armLX = -0.95 * env
+        armRX = -0.95 * env
+        armLZ = -0.38 * env
+        armRZ = 0.38 * env
+      } else if (gKind === 'dizzy' && gT >= 0) {
+        // Shy paws covering cheeks!
+        const env = Math.sin(gT * Math.PI)
+        armLX = -1.25 * env
+        armRX = -1.25 * env
+        armLZ = -0.48 * env
+        armRZ = 0.48 * env
+      } else if (gKind === 'spin' && gT >= 0) {
+        const env = Math.sin(gT * Math.PI)
+        armLZ = -0.6 * env
+        armRZ = 0.6 * env
       } else if (gKind === 'berry' && gT >= 0) {
         const hold = Math.sin(clamp(gT * 1.4, 0, 1) * Math.PI)
         armLX = -0.68 * hold
@@ -848,7 +1071,7 @@ export function createFox3DModel(): Fox3DRig {
         armRX = -0.55 * hug
         armLZ = 0.35 * hug
         armRZ = -0.35 * hug
-      } else if ((gKind === 'hover' || gKind === 'poke') && gT >= 0) {
+      } else if ((gKind === 'hover' || gKind === 'poke' || gKind === 'wake') && gT >= 0) {
         armRZ = 0.48 * Math.sin(gT * Math.PI) + Math.sin(gT * Math.PI * 5) * 0.16
       }
       leftArm.rotation.set(
@@ -861,16 +1084,15 @@ export function createFox3DModel(): Fox3DRig {
         0,
         damp(rightArm.rotation.z, armRZ, 12, dt),
       )
-      leftLeg.rotation.set(damp(leftLeg.rotation.x, 0, 12, dt), 0, damp(leftLeg.rotation.z, 0, 12, dt))
-      rightLeg.rotation.set(damp(rightLeg.rotation.x, 0, 12, dt), 0, damp(rightLeg.rotation.z, 0, 12, dt))
+      leftLeg.rotation.set(damp(leftLeg.rotation.x, legLX, 12, dt), 0, damp(leftLeg.rotation.z, 0, 12, dt))
+      rightLeg.rotation.set(damp(rightLeg.rotation.x, legRX, 12, dt), 0, damp(rightLeg.rotation.z, 0, 12, dt))
     }
 
-    // 3-segment overlapping wave tail: serene sway at rest, happy fast wag when petted, dynamic stream behind when sprinting!
-    const fastWag = (gKind === 'stroke' || gKind === 'berry' || gKind === 'pokeTail') && gT >= 0
-    const wagFreq = fastWag ? 15 : runBlend > 0.1 ? 11 : 2.8
-    const wagAmp = fastWag ? 0.32 : runBlend > 0.1 ? 0.24 : 0.1
-    // Swing tail cleanly behind her spine so the fluffy cream tip streams out back while sprinting!
-    const tailStreamY = runBlend * (bodyYaw < 0 ? -0.9 : 0.32)
+    // 3-segment overlapping wave tail: curled slow nap, happy fast wag on love/dance, dynamic stream when sprinting!
+    const fastWag = (gKind === 'stroke' || gKind === 'berry' || gKind === 'pokeTail' || gKind === 'dance' || gKind === 'charm' || gKind === 'spin') && gT >= 0
+    const wagFreq = sleepBlend > 0.4 ? 1.1 : fastWag ? 15 : runBlend > 0.1 ? 11 : 2.8
+    const wagAmp = sleepBlend > 0.4 ? 0.05 : fastWag ? 0.32 : runBlend > 0.1 ? 0.24 : 0.1
+    const tailStreamY = runBlend * (bodyYaw < 0 ? -0.9 : 0.32) + sleepBlend * 0.35
     tail1.rotation.set(
       -0.1 * runBlend,
       tailStreamY + Math.sin(time * wagFreq) * wagAmp,
@@ -898,6 +1120,61 @@ export function createFox3DModel(): Fox3DRig {
       berry.scale.setScalar(shrink)
     } else {
       berry.visible = false
+    }
+
+    // 3D pulsing pink heart during charm / send-love trick.
+    if (gKind === 'charm' && gT >= 0) {
+      loveHeart.visible = true
+      const pop = Math.sin(gT * Math.PI)
+      const pulse = 1 + Math.sin(gT * Math.PI * 6) * 0.14
+      loveHeart.position.set(0, -0.02 + pop * 0.36, 0.72)
+      loveHeart.rotation.set(0, Math.sin(gT * Math.PI * 3) * 0.35, Math.sin(gT * Math.PI * 2) * 0.12)
+      loveHeart.scale.setScalar(Math.max(0.01, pop * 1.15 * pulse))
+    } else {
+      loveHeart.visible = false
+    }
+
+    // 3D spinning golden stars overhead during dizzy combo.
+    if (gKind === 'dizzy' && gT >= 0) {
+      dizzyGroup.visible = true
+      const env = Math.sin(gT * Math.PI)
+      for (const [i, s] of dizzyStars.entries()) {
+        const a = time * 6.5 + (i * Math.PI * 2) / 4
+        s.position.set(Math.cos(a) * 0.5, 1.02 + Math.sin(a * 2) * 0.05, Math.sin(a) * 0.32)
+        s.rotation.set(time * 4, time * 5, i)
+        s.scale.setScalar(Math.max(0.01, env))
+      }
+    } else {
+      dizzyGroup.visible = false
+    }
+
+    // 3D plush toy ball for toss-and-fetch quests (or local Wayland juggle)!
+    if (carryingToy) {
+      toyBall.visible = true
+      const carryYaw = bodyYaw + spinExtraYaw
+      toyBall.position.set(Math.sin(carryYaw) * 0.56, -0.22 + hopY, Math.cos(carryYaw) * 0.56)
+      toyBall.rotation.set(time * 2, time * 3, 0)
+      toyBall.scale.setScalar(1)
+    } else if (input.fetchPhase === 'toss' || input.fetchPhase === 'chase') {
+      const rx = clamp((input.toyX ?? 0) / 115, -1.35, 1.35)
+      const ry = clamp(-(input.toyY ?? 0) / 115, -0.75, 0.75)
+      const inView = Math.hypot(input.toyX ?? 0, input.toyY ?? 0) < 175
+      toyBall.visible = inView
+      if (inView) {
+        const bounce = Math.abs(Math.sin(time * 9)) * 0.24
+        toyBall.position.set(rx, -0.74 + ry * 0.35 + bounce, 0.42)
+        toyBall.rotation.set(time * 6, time * 4, 0)
+        toyBall.scale.setScalar(1)
+      }
+    } else if (gKind === 'fetchToss' && gT >= 0) {
+      // Local toss-and-catch arc (used on Wayland where window cannot roam globally).
+      toyBall.visible = true
+      const arcY = Math.sin(gT * Math.PI) * 1.45
+      toyBall.position.set(Math.sin(gT * Math.PI * 2) * 0.32, -0.25 + arcY, 0.62)
+      toyBall.rotation.set(time * 7, time * 5, 0)
+      toyBall.scale.setScalar(1)
+    } else {
+      toyBall.visible = false
     }
 
     // 3D AI status accents.

@@ -35,7 +35,8 @@ export const petRequest: z.ZodType<PetRequest> = z.discriminatedUnion('kind', [
   }) }),
   z.strictObject({
     kind: z.enum([
-      'dragStart', 'savePosition', 'resetPosition', 'choose', 'defaultDirectory', 'focus', 'menu', 'affection', 'hide', 'invalidAsset',
+      'dragStart', 'savePosition', 'resetPosition', 'choose', 'defaultDirectory',
+      'focus', 'menu', 'affection', 'hide', 'invalidAsset', 'fetch',
     ]),
   }),
 ])

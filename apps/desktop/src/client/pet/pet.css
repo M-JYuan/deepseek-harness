@@ -74,11 +74,14 @@ header strong { font-size: 15px; }
 .fields input[role=switch]::before { content: ''; width: 14px; height: 14px; background: white; display: block; border-radius: 50%; margin: 2px; transition: transform .15s; }
 .fields input[role=switch]:checked::before { transform: translateX(13px); }
 footer { color: var(--quiet); font-size: 11px; margin-top: 5px; border-top: 1px solid var(--line); padding-top: 4px; }
-.effects { position: absolute; inset: 0; pointer-events: none; }
-.effects i, .berry { position: absolute; left: 50%; font-style: normal; opacity: 0; }
+.effects, .sleep-zzz { position: absolute; inset: 0; pointer-events: none; }
+.effects i, .berry, .sleep-zzz i { position: absolute; left: 50%; font-style: normal; opacity: 0; }
 .effects i { color: #ff5186; text-shadow: 0 0 3px white; font-size: 18px; top: 42%; animation: hearts 1s ease-out forwards; }
 .effects i:nth-child(even) { color: #ffbd43; font-size: 23px; }
 .berry { top: 38%; font-size: 22px; animation: catch .65s ease-in forwards; }
+.sleep-zzz i { left: 66%; top: 24%; color: #9a86d4; font-weight: 700; font-size: 16px; text-shadow: 0 0 4px #fff; animation: zzz 2.1s ease-out infinite; }
+.sleep-zzz i:nth-child(2) { font-size: 13px; }
+.sleep-zzz i:nth-child(3) { font-size: 11px; }
 @keyframes arrive { from { opacity: 0; transform: translateY(4px) scale(.98); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes hearts {
@@ -91,7 +94,12 @@ footer { color: var(--quiet); font-size: 11px; margin-top: 5px; border-top: 1px 
   70% { transform: translate(-50%,-10px) rotate(10deg); opacity: 1; }
   100% { transform: translate(-50%,0) scale(.1); opacity: 0; }
 }
+@keyframes zzz {
+  0% { transform: translate(0, 8px) scale(.6); opacity: 0; }
+  25% { opacity: .95; }
+  100% { transform: translate(22px, -42px) scale(1.15); opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .effects { display: none; }
+  .effects, .sleep-zzz { display: none; }
   .glass, .dot.working { animation: none; }
 }

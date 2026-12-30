@@ -54,8 +54,15 @@ export class DesktopPetController {
   private surface: PetSurface = 'pet'
   private capture = false
   private dragging = false
+  private flinging = false
   private dragOffset: [number, number] | undefined
   private dragTarget: [number, number] | undefined
+  private fetchQuest: {
+    phase: 'toss' | 'chase' | 'catch' | 'return'
+    origin: [number, number]
+    target: [number, number]
+    since: number
+  } | undefined
   private menuOpen = false
   private lastCursor: PetCursor | undefined
   private destination: [number, number] | undefined
@@ -147,7 +154,7 @@ export class DesktopPetController {
     clearTimeout(this.frame)
     this.frame = undefined
     if (this.disposed || !this.window || this.wayland || !this.ready) return
-    const fast = this.dragging || this.config.wanderMode !== 'off'
+    const fast = this.dragging || this.flinging || !!this.fetchQuest || this.config.wanderMode !== 'off'
       || Math.abs(this.vel[0]) > 4 || Math.abs(this.vel[1]) > 4
     this.frame = setTimeout(() => {
       this.tick()
@@ -168,11 +175,11 @@ export class DesktopPetController {
     this.window = undefined
     clearTimeout(this.frame)
     this.frame = undefined
-    this.ready = this.rendererReady = this.dragging = this.capture = this.menuOpen = this.chasing = false
+    this.ready = this.rendererReady = this.dragging = this.flinging = this.capture = this.menuOpen = this.chasing = false
     this.surface = 'pet'
     this.vel = [0, 0]
     this.lastTickAt = 0
-    this.lastCursor = this.pendingAction = this.destination = this.dragOffset = this.dragTarget = undefined
+    this.lastCursor = this.pendingAction = this.destination = this.dragOffset = this.dragTarget = this.fetchQuest = undefined
     this.asset = ''
     for (const notice of this.notices.values()) notice.close()
     this.notices.clear()
@@ -201,10 +208,13 @@ export class DesktopPetController {
       case 'menu': this.contextMenu(); break
       case 'hide': this.configure({ enabled: false }); break
       case 'affection': this.configure({ affection: Math.min(9999, this.config.affection + 1) }); break
+      case 'fetch': this.startFetch(); break
       case 'dragStart': {
         if (this.wayland) break
         const cursor = screen.getCursorScreenPoint()
         this.dragging = true
+        this.flinging = false
+        this.fetchQuest = undefined
         this.dragOffset = [this.center[0] - cursor.x, this.center[1] - cursor.y]
         this.dragTarget = undefined
         this.vel = [0, 0]
@@ -215,6 +225,8 @@ export class DesktopPetController {
       case 'drag': {
         if (this.wayland) break
         this.dragging = true
+        this.flinging = false
+        this.fetchQuest = undefined
         this.dragOffset = undefined
         this.input()
         const [x, y] = this.dragTarget ?? this.center
@@ -224,18 +236,35 @@ export class DesktopPetController {
       }
       case 'savePosition': {
         if (this.wayland) break
+        const wasAnchored = !!this.dragOffset
+        const releaseSpeed = Math.hypot(this.vel[0], this.vel[1])
         this.dragging = false
         this.dragOffset = undefined
         this.dragTarget = undefined
-        this.vel = [0, 0]
         this.input()
         this.nextWalk = Date.now() + 2600
-        this.configure({ position: this.center })
-        this.pushCursor(0, 0, 0, 0)
+        if (wasAnchored && releaseSpeed > 220) {
+          const cap = Math.min(1, 1080 / releaseSpeed)
+          this.vel = [this.vel[0] * cap, this.vel[1] * cap]
+          this.flinging = true
+          this.scheduleTick()
+          this.pushCursor(this.vel[0], this.vel[1], Math.min(1, releaseSpeed / 520), Math.sign(this.vel[0]))
+        } else {
+          this.flinging = false
+          this.vel = [0, 0]
+          this.configure({ position: this.center })
+          this.pushCursor(0, 0, 0, 0)
+        }
         break
       }
       case 'resetPosition':
-        if (!this.wayland) { this.vel = [0, 0]; this.place(null); this.configure({ position: null }) }
+        if (!this.wayland) {
+          this.vel = [0, 0]
+          this.flinging = false
+          this.fetchQuest = undefined
+          this.place(null)
+          this.configure({ position: null })
+        }
         break
       case 'choose': {
         const w = this.window
@@ -396,22 +425,68 @@ export class DesktopPetController {
     this.window?.webContents.send(PET_IPC.actionTrigger, action)
   }
 
+  private startFetch(): void {
+    if (this.disposed || !this.available || !this.window) return
+    if (this.wayland) { this.action('fetch'); return }
+    const [x, y] = this.center
+    const area = screen.getDisplayNearestPoint({ x, y }).workArea
+    const margin = Math.ceil(this.config.size / 2) + 36
+    const leftSpace = x - (area.x + margin)
+    const rightSpace = (area.x + area.width - margin) - x
+    const dir = rightSpace >= leftSpace ? 1 : -1
+    const dist = Math.min(Math.max(160, Math.max(leftSpace, rightSpace) * 0.62), 360)
+    const tx = Math.round(Math.max(area.x + margin, Math.min(area.x + area.width - margin, x + dir * dist)))
+    const ty = Math.round(Math.max(area.y + margin, Math.min(area.y + area.height - margin, y + (Math.random() - 0.5) * 140)))
+    this.flinging = false
+    this.destination = undefined
+    this.fetchQuest = { phase: 'toss', origin: [x, y], target: [tx, ty], since: Date.now() }
+    this.action('fetch')
+    this.scheduleTick()
+  }
+
   private contextMenu(): void {
     const w = this.window
     if (!w || this.menuOpen) return
     const m = this.shell.locale().messages
+    const gazeSupported = Boolean(this.files.find(entry => entry.id === this.config.pet)?.gazeEnabled)
+    const presets = [
+      [84, m.petSmall], [112, m.petMedium], [152, m.petLarge], [200, m.petXLarge],
+    ] as const
+    const closestSize = presets.reduce((best, item) => (
+      Math.abs(item[0] - this.config.size) < Math.abs(best[0] - this.config.size) ? item : best
+    ), presets[1])[0]
     this.menuOpen = true
     Menu.buildFromTemplate([
       { label: m.petStroke, click: () => { this.action('stroke') } },
       { label: m.petFeed, click: () => { this.action('berry') } },
+      { label: m.petFetch, click: () => { this.startFetch() } },
+      { label: m.petTricks, submenu: [
+        { label: m.petDance, click: () => { this.action('dance') } },
+        { label: m.petSpin, click: () => { this.action('spin') } },
+        { label: m.petCharm, click: () => { this.action('charm') } },
+        { label: m.petNap, click: () => { this.action('nap') } },
+      ] },
       { type: 'separator' },
-      { label: m.petAsk, click: () => { this.action('ask') } },
-      { label: m.openApplication, click: () => { this.shell.focus() } },
-      { label: m.petBubble, type: 'checkbox', checked: this.config.chatOpen, click: () => { this.configure({ chatOpen: !this.config.chatOpen }) } },
+      { label: m.petSize, submenu: presets.map(([px, label]) => ({
+        label, type: 'radio' as const, checked: closestSize === px,
+        click: () => { this.configure({ size: px }) },
+      })) },
       { label: m.petWalk, enabled: !this.wayland, submenu: (['off', 'wander', 'follow'] as const).map((mode, i) => ({
         label: [m.petOff, m.petWander, m.petFollow][i] ?? m.petOff, type: 'radio' as const, checked: this.config.wanderMode === mode,
         click: () => { this.configure({ wanderMode: mode }) },
       })) },
+      { label: m.petGaze, type: 'checkbox', enabled: gazeSupported, checked: this.config.gaze,
+        click: () => { this.configure({ gaze: !this.config.gaze }) } },
+      { label: m.petBubble, type: 'checkbox', checked: this.config.chatOpen,
+        click: () => { this.configure({ chatOpen: !this.config.chatOpen }) } },
+      { label: m.petAlerts, type: 'checkbox', checked: this.config.notifications,
+        click: () => { this.configure({ notifications: !this.config.notifications }) } },
+      { label: m.petSound, type: 'checkbox', enabled: this.config.notifications, checked: this.config.notificationSound,
+        click: () => { this.configure({ notificationSound: !this.config.notificationSound }) } },
+      { label: m.petReset, enabled: !this.wayland, click: () => { void this.handle({ kind: 'resetPosition' }) } },
+      { type: 'separator' },
+      { label: m.petAsk, click: () => { this.action('ask') } },
+      { label: m.openApplication, click: () => { this.shell.focus() } },
       { type: 'separator' }, ...this.menu(),
     ]).popup({ window: w, callback: () => { this.menuOpen = false } })
   }
@@ -456,7 +531,14 @@ export class DesktopPetController {
     if (last.x !== next.layout.x || last.y !== next.layout.y || last.below !== next.layout.below) this.publish()
   }
 
-  private pushCursor(vx: number, vy: number, speed: number, motion: number, point?: { x: number; y: number }): void {
+  private pushCursor(
+    vx: number,
+    vy: number,
+    speed: number,
+    motion: number,
+    point?: { x: number; y: number },
+    extra?: { fetchPhase?: 'toss' | 'chase' | 'catch' | 'return'; toyX?: number; toyY?: number },
+  ): void {
     const w = this.window
     if (!w || this.wayland || !this.ready || !this.rendererReady) return
     const cursor = point ?? screen.getCursorScreenPoint()
@@ -466,18 +548,28 @@ export class DesktopPetController {
     const rvx = Math.round(vx)
     const rvy = Math.round(vy)
     const rspeed = Math.round(speed * 100) / 100
+    const toyX = extra?.toyX !== undefined ? Math.round(extra.toyX) : undefined
+    const toyY = extra?.toyY !== undefined ? Math.round(extra.toyY) : undefined
+    const fetchPhase = extra?.fetchPhase
     if (x === this.lastCursor?.x && y === this.lastCursor.y && motion === this.lastCursor.motion
       && rvx === this.lastCursor.vx && rvy === this.lastCursor.vy && rspeed === this.lastCursor.speed
-      && this.dragging === Boolean(this.lastCursor.dragging)) return
-    this.lastCursor = { x, y, motion, vx: rvx, vy: rvy, speed: rspeed, dragging: this.dragging }
+      && this.dragging === Boolean(this.lastCursor.dragging) && this.flinging === Boolean(this.lastCursor.flinging)
+      && fetchPhase === this.lastCursor.fetchPhase && toyX === this.lastCursor.toyX && toyY === this.lastCursor.toyY) return
+    this.lastCursor = {
+      x, y, motion, vx: rvx, vy: rvy, speed: rspeed, dragging: this.dragging, flinging: this.flinging,
+      ...(fetchPhase ? { fetchPhase } : {}),
+      ...(toyX !== undefined ? { toyX } : {}),
+      ...(toyY !== undefined ? { toyY } : {}),
+    }
     w.webContents.send(PET_IPC.cursorUpdate, this.lastCursor)
   }
 
-  // Smooth 60fps cursor-anchored dragging and eased walk/follow velocity on non-Wayland displays.
+  // Smooth 60fps cursor-anchored dragging, fling inertia, desktop toy fetch and eased walk/follow velocity.
   private tick(): void {
     const w = this.window
     if (!w || this.wayland || !w.isVisible() || this.panel || this.menuOpen) return
-    if (!this.dragging && this.config.clickThrough && !this.config.gaze && this.config.wanderMode === 'off') return
+    if (!this.dragging && !this.flinging && !this.fetchQuest && this.config.clickThrough
+      && !this.config.gaze && this.config.wanderMode === 'off') return
     const now = Date.now()
     const dt = this.lastTickAt > 0 ? Math.min(0.05, Math.max(0.008, (now - this.lastTickAt) / 1000)) : 0.016
     this.lastTickAt = now
@@ -498,6 +590,88 @@ export class DesktopPetController {
       return
     }
     if (this.dragging) return
+
+    // Fling inertia glide with smooth friction & display workArea wall bounce!
+    if (this.flinging) {
+      const friction = Math.exp(-4.2 * dt)
+      this.vel = [this.vel[0] * friction, this.vel[1] * friction]
+      const nextX = this.pos[0] + this.vel[0] * dt
+      const nextY = this.pos[1] + this.vel[1] * dt
+      this.place([Math.round(nextX), Math.round(nextY)])
+      if (this.center[0] !== Math.round(nextX)) this.vel[0] = -this.vel[0] * 0.55
+      else this.pos[0] = nextX
+      if (this.center[1] !== Math.round(nextY)) this.vel[1] = -this.vel[1] * 0.55
+      else this.pos[1] = nextY
+      const spd = Math.hypot(this.vel[0], this.vel[1])
+      if (spd < 32) {
+        this.flinging = false
+        this.vel = [0, 0]
+        this.nextWalk = now + 2600
+        this.configure({ position: this.center })
+        this.pushCursor(0, 0, 0, 0, cursor)
+      } else {
+        const motion = Math.abs(this.vel[0]) > 20 ? Math.sign(this.vel[0]) : 0
+        this.pushCursor(this.vel[0], this.vel[1], Math.min(1, spd / 520), motion, cursor)
+      }
+      return
+    }
+
+    // Desktop-wide 3D toy fetch quest: toss -> sprint chase -> leap catch -> trot return!
+    if (this.fetchQuest) {
+      const q = this.fetchQuest
+      const elapsed = now - q.since
+      if (q.phase === 'toss') {
+        const t = Math.min(1, elapsed / 420)
+        const tx = (q.target[0] - this.pos[0]) * t
+        const ty = (q.target[1] - this.pos[1]) * t
+        if (elapsed >= 420) { q.phase = 'chase'; q.since = now }
+        this.pushCursor(tx, ty, 0, 0, cursor, { fetchPhase: 'toss', toyX: tx, toyY: ty })
+        return
+      }
+      if (q.phase === 'catch') {
+        this.vel = [0, 0]
+        if (elapsed >= 460) { q.phase = 'return'; q.since = now }
+        this.pushCursor(0, 0, 0, 0, cursor, { fetchPhase: 'catch', toyX: 0, toyY: 0 })
+        return
+      }
+      const goal = q.phase === 'chase' ? q.target : q.origin
+      const maxFetchSpeed = q.phase === 'chase' ? 310 : 230
+      const dx = goal[0] - this.pos[0]
+      const dy = goal[1] - this.pos[1]
+      const dist = Math.hypot(dx, dy)
+      if (dist <= 22 || elapsed > 5500) {
+        if (q.phase === 'chase') {
+          q.phase = 'catch'
+          q.since = now
+          this.vel = [0, 0]
+          this.pushCursor(0, 0, 0, 0, cursor, { fetchPhase: 'catch', toyX: 0, toyY: 0 })
+        } else {
+          this.fetchQuest = undefined
+          this.vel = [0, 0]
+          this.nextWalk = now + 2600
+          this.configure({ affection: Math.min(9999, this.config.affection + 1), position: this.center })
+          this.pushCursor(0, 0, 0, 0, cursor)
+        }
+        return
+      }
+      const ramp = Math.min(1, Math.max(0.4, dist / 100))
+      const desiredVx = (dx / dist) * maxFetchSpeed * ramp
+      const desiredVy = (dy / dist) * maxFetchSpeed * ramp
+      const smoothing = 1 - Math.exp(-12 * dt)
+      this.vel[0] += (desiredVx - this.vel[0]) * smoothing
+      this.vel[1] += (desiredVy - this.vel[1]) * smoothing
+      const nextX = this.pos[0] + this.vel[0] * dt
+      const nextY = this.pos[1] + this.vel[1] * dt
+      this.place([Math.round(nextX), Math.round(nextY)])
+      if (this.center[0] === Math.round(nextX)) this.pos[0] = nextX
+      if (this.center[1] === Math.round(nextY)) this.pos[1] = nextY
+      const spd = Math.min(1, Math.hypot(this.vel[0], this.vel[1]) / maxFetchSpeed)
+      const motion = Math.abs(this.vel[0]) > 14 ? Math.sign(this.vel[0]) : (this.lastCursor?.motion || 1)
+      const toyX = q.phase === 'chase' ? q.target[0] - this.pos[0] : 0
+      const toyY = q.phase === 'chase' ? q.target[1] - this.pos[1] : 0
+      this.pushCursor(this.vel[0], this.vel[1], spd, motion, cursor, { fetchPhase: q.phase, toyX, toyY })
+      return
+    }
 
     let desiredVx = 0
     let desiredVy = 0

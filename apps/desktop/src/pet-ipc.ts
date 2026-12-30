@@ -50,7 +50,7 @@ export interface PetRendererState {
   wayland: boolean
   error: 'load' | 'save' | null
 }
-/** Pointer position relative to the pet viewport, plus smooth 2D travel velocity. */
+/** Pointer position relative to the pet viewport, plus smooth 2D travel velocity and play states. */
 export interface PetCursor {
   x: number
   y: number
@@ -59,9 +59,13 @@ export interface PetCursor {
   vy: number
   speed: number
   dragging?: boolean
+  flinging?: boolean
+  fetchPhase?: 'toss' | 'chase' | 'catch' | 'return'
+  toyX?: number
+  toyY?: number
 }
 /** Native menu and tray actions. */
-export type PetAction = 'ask' | 'settings' | 'berry' | 'stroke'
+export type PetAction = 'ask' | 'settings' | 'berry' | 'stroke' | 'dance' | 'spin' | 'charm' | 'fetch' | 'nap'
 /** Visible controls, not arbitrary native window dimensions. */
 export type PetSurface = 'pet' | 'bubble' | 'ask' | 'settings'
 /** Validated on arrival in Main. */
@@ -72,7 +76,7 @@ export type PetRequest =
   | { kind: 'configure'; patch: Partial<PetOptions> }
   | { kind: 'session'; id: string }
   | { kind: 'prompt'; text: string }
-  | { kind: 'dragStart' | 'savePosition' | 'resetPosition' | 'choose' | 'defaultDirectory' | 'focus' | 'menu' | 'affection' | 'hide' | 'invalidAsset' }
+  | { kind: 'dragStart' | 'savePosition' | 'resetPosition' | 'choose' | 'defaultDirectory' | 'focus' | 'menu' | 'affection' | 'hide' | 'invalidAsset' | 'fetch' }
 /** The companion has no product API, Node access, or arbitrary IPC. */
 export interface PetWindowBridge {
   initial(): Promise<PetRendererState>

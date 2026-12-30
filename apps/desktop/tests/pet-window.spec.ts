@@ -43,10 +43,14 @@ const native = vi.hoisted(() => {
     isDestroyed() { return false }
     destroy() {}
   }
-  return { windows, Window, screen, ipcMain, ozone: vi.fn(() => 'wayland') }
+  const menuBuild = vi.fn<(items: unknown[]) => { popup: (opts?: { callback?: () => void }) => void }>(
+    () => ({ popup: vi.fn((opts?: { callback?: () => void }) => { opts?.callback?.() }) }),
+  )
+  return { windows, Window, screen, ipcMain, menuBuild, ozone: vi.fn(() => 'wayland') }
 })
 vi.mock('electron', () => ({
   BrowserWindow: native.Window, screen: native.screen, ipcMain: native.ipcMain,
+  Menu: { buildFromTemplate: native.menuBuild },
   app: { getPath: () => 'fake', getAppPath: () => 'fake', commandLine: { getSwitchValue: native.ozone } },
 }))
 vi.mock('../src/pet/loader.ts', () => ({
@@ -185,7 +189,7 @@ it('emits smooth running velocity in follow mode and anchors dragStart to cursor
   expect(lastMove?.vx ?? 0).toBeGreaterThan(20)
   expect(lastMove?.speed ?? 0).toBeGreaterThan(0.08)
 
-  // Cursor-anchored drag tracks pointer motion smoothly and clears velocity on release.
+  // Cursor-anchored drag tracks pointer motion, flings smoothly on fast release, then settles cleanly.
   native.screen.getCursorScreenPoint.mockReturnValue({ x: 500, y: 500 })
   w.request({ kind: 'dragStart' })
   native.screen.getCursorScreenPoint.mockReturnValue({ x: 620, y: 540 })
@@ -195,8 +199,42 @@ it('emits smooth running velocity in follow mode and anchors dragStart to cursor
   expect(dragUpdate?.dragging).toBe(true)
   expect(dragUpdate?.vx ?? 0).toBeGreaterThan(0)
   w.request({ kind: 'savePosition' })
+  const flung = w.webContents.send.mock.calls.filter(([name]) => name === PET_IPC.cursorUpdate).at(-1)?.[1] as
+    { dragging?: boolean; flinging?: boolean; speed: number } | undefined
+  expect(flung?.dragging).toBe(false)
+  expect(flung?.flinging).toBe(true)
+  vi.advanceTimersByTime(1400)
   const settled = w.webContents.send.mock.calls.filter(([name]) => name === PET_IPC.cursorUpdate).at(-1)?.[1] as
-    { dragging?: boolean; speed: number } | undefined
-  expect(settled?.dragging).toBe(false)
+    { dragging?: boolean; flinging?: boolean; speed: number } | undefined
+  expect(settled?.flinging).toBe(false)
   expect(settled?.speed).toBe(0)
+})
+
+it('runs desktop toy fetch quest and exposes tricks and quick settings in right-click menu', async () => {
+  const { w } = await fixture(true, 'x11', 'linux')
+  w.initial()
+  await w.finish()
+  w.request({ kind: 'menu' })
+  const template = native.menuBuild.mock.calls[0]?.[0] as Array<{ label?: string; submenu?: Array<{ label?: string }> }> | undefined
+  const labels = (template ?? []).map(item => item.label).filter(Boolean)
+  expect(labels).toEqual(expect.arrayContaining([
+    'Pat head', 'Give a berry', 'Toss a toy', 'Play tricks',
+    'Size', 'Movement', 'Watch pointer', 'Status bubble', 'Notifications', 'Alert sound', 'Reset position',
+  ]))
+  const tricks = template?.find(item => item.label === 'Play tricks')?.submenu?.map(item => item.label)
+  expect(tricks).toEqual(['Dance', 'Spin around', 'Send love', 'Take a nap'])
+
+  w.request({ kind: 'fetch' })
+  expect(w.actions.at(-1)).toEqual([PET_IPC.actionTrigger, 'fetch'])
+  vi.advanceTimersByTime(200)
+  const toss = w.webContents.send.mock.calls.filter(([name]) => name === PET_IPC.cursorUpdate).at(-1)?.[1] as
+    { fetchPhase?: string } | undefined
+  expect(toss?.fetchPhase).toBe('toss')
+  vi.advanceTimersByTime(350)
+  const chase = w.webContents.send.mock.calls.filter(([name]) => name === PET_IPC.cursorUpdate).at(-1)?.[1] as
+    { fetchPhase?: string; speed: number } | undefined
+  expect(chase?.fetchPhase).toBe('chase')
+  expect(chase?.speed ?? 0).toBeGreaterThan(0.1)
+  vi.advanceTimersByTime(5000)
+  expect(w.initial().affection).toBe(1)
 })
